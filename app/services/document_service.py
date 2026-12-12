@@ -100,6 +100,8 @@ class DocumentService:
             db.add(document)
             db.commit()
             db.refresh(document)
+            from app.services.immediate_content_backup import enqueue
+            enqueue(db, Document, document.id)
             return cls._with_content(db, document)
         except Exception:
             db.rollback()
@@ -499,6 +501,8 @@ class DocumentService:
         DocumentRepository.commit(db)
         db.refresh(document)
 
+        from app.services.immediate_content_backup import enqueue
+        enqueue(db, Document, document.id)
         # Pending rows are durable across process restarts and retried by run_backup.
         return cls._with_content(db, document)
 
