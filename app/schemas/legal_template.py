@@ -174,12 +174,12 @@ class WorkspaceFieldConfirmationRequest(TemplateRequest):
 
 class TemplateFormatRequest(TemplateRequest):
     original_content_html: str = Field(min_length=1, max_length=200000)
-    formatting_method: Literal["quick", "ai"] = "quick"
+    formatting_method: Literal["ai"] = "ai"
 
 
 class TemplateFormatResponse(BaseModel):
     formatted_content_html: str
-    formatting_method: Literal["ai", "quick", "local"] = "quick"
+    formatting_method: Literal["ai"] = "ai"
 
 
 class TemplateWorkspaceResult(BaseModel):
