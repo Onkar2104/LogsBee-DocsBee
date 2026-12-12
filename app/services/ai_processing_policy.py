@@ -11,6 +11,6 @@ def require_ai_processing_enabled(db, user):
     if preference is None or not preference.external_processing_enabled:
         raise HTTPException(
             403,
-            "External AI processing is disabled for this organization. An organization administrator can enable it, or choose Quick Format.",
+            "External AI processing is disabled for this organization. An organization administrator can enable it.",
         )
     return account_id
