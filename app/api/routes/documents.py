@@ -162,12 +162,8 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        document.formatting_mode = normalized["formatting_mode"]
-        document.jurisdiction = normalized["jurisdiction"]
-        document.legal_category = normalized["legal_category"]
-        document.document_type = normalized["document_type"]
-        db.commit()
-        db.refresh(document)
+        if any(normalized[key] != getattr(document, key) for key in metadata_keys):
+            raise HTTPException(409, "Save document classification settings before AI formatting.")
 
     source = DocumentService._with_content(db, document).content
     source_identity = (document.content, document.title, document.formatting_mode, document.jurisdiction, document.legal_category, document.document_type, document.document_language, document.active_format_version_id)
