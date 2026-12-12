@@ -24,9 +24,10 @@ def test_layout_plan_uses_original_text_not_provider_text():
     assert service.sanitize_editor_html(html)[1] == SOURCE
 
 
-def test_renderer_capability_check_rejects_structures_it_cannot_map():
+def test_renderer_capability_check_accepts_rich_content_and_rejects_empty_content():
     assert Formatter.can_apply_template_layout("<p>Title</p><h2>Facts</h2>")
-    assert not Formatter.can_apply_template_layout("<p>Title</p><ol><li>Facts</li></ol>")
+    assert Formatter.can_apply_template_layout("<p>Title</p><ol><li>Facts</li></ol>")
+    assert not Formatter.can_apply_template_layout("<p></p>")
     assert Formatter.can_apply_template_layout("Plain source line")
 
 
