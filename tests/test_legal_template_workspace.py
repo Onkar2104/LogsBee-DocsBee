@@ -35,7 +35,7 @@ def draft(**changes):
 def isolate_drive_backup(monkeypatch):
     # These are workspace unit tests, not network/storage integration tests.
     backup = Mock(return_value=False)
-    monkeypatch.setattr(analysis, "backup_custom_template_after_commit", backup)
+    monkeypatch.setattr(analysis, "enqueue", backup)
     return backup
 
 
@@ -122,7 +122,7 @@ def test_analysis_success_activates(monkeypatch, isolate_drive_backup):
     assert version.analysis_status == "completed"
     activate.assert_called_once()
     assert db.commit.call_count == 2
-    isolate_drive_backup.assert_called_once_with(db, version.id)
+    isolate_drive_backup.assert_called_once_with(db, analysis.LegalTemplateVersion, version.id)
 
 
 def test_stale_analysis_rejected(monkeypatch):
