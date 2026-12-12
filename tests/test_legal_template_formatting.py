@@ -29,16 +29,12 @@ def test_invalid_source_never_calls_provider(monkeypatch, html):
     provider.assert_not_called()
 
 
-def test_complex_template_structure_skips_gemini_and_keeps_local_html(monkeypatch):
-    html = "<p>Opening</p><ol><li>1. First clause</li><li>2. Second clause</li></ol>"
-    provider = Mock()
+def test_complex_template_structure_calls_ai(monkeypatch):
+    html = "<p>Opening</p><ol><li>First clause</li></ol>"
+    provider = Mock(return_value=({"blocks": [{"type": "paragraph", "text": "Opening"}, {"type": "paragraph", "text": "First clause"}]}, html))
     monkeypatch.setattr(DocumentFormattingService, "format_transcript", provider)
-
-    formatted, local = format_template_content(html)
-
-    assert local is True
-    assert formatted == html
-    provider.assert_not_called()
+    assert format_template_content(html) == (html, False)
+    provider.assert_called_once()
 
 
 @pytest.mark.parametrize("output", ["<p>Name: John</p>", "<p>Address:</p>", "<script>Name:</script>"])
@@ -114,13 +110,15 @@ def test_format_route_rejects_deterministic_fallback(monkeypatch):
     db.add.assert_not_called()
 
 
-def test_quick_format_is_local_and_does_not_call_provider(monkeypatch):
+def test_non_ai_format_is_rejected(monkeypatch):
     provider = Mock()
     monkeypatch.setattr(DocumentFormattingService, "format_transcript", provider)
-    result, fallback = format_template_content("<p>Name:</p>")
-    assert result == "<p>Name:</p>"
-    assert fallback is True  # source is kept unchanged when no safe layout change is available
+    with pytest.raises(HTTPException) as exc:
+        format_template_content("<p>Name:</p>", "quick")
+    assert exc.value.status_code == 422
     provider.assert_not_called()
+    with pytest.raises(ValueError):
+        TemplateFormatRequest(original_content_html="<p>Name:</p>", formatting_method="quick")
 
 
 def test_ai_format_requires_organization_consent(monkeypatch):
