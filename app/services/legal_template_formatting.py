@@ -23,24 +23,21 @@ def source_text(html: str) -> str:
     return "".join(parts).strip()
 
 
-def format_template_content(html: str, method="quick", *, db=None, user=None) -> tuple[str, bool]:
+def format_template_content(html: str, method="ai", *, db=None, user=None) -> tuple[str, bool]:
     try:
         source = source_text(html)
     except ValueError as exc:
         raise HTTPException(422, "Invalid reusable template content.") from exc
     if not source:
         raise HTTPException(422, "Enter template content before formatting.")
-    if method not in {"quick", "ai"}:
-        raise HTTPException(422, "Choose AI Format or Quick Format.")
+    if method != "ai":
+        raise HTTPException(422, "Only AI formatting is supported.")
     if not DocumentFormattingService.can_apply_template_layout(html):
         logger.info("Reusable template formatting used local layout (category=unsupported_source_structure)")
         return html, True
-    if method == "quick":
-        structured, formatted = DocumentFormattingService._template_source_fallback(source)
-    else:
-        structured, formatted = DocumentFormattingService.format_transcript(
-            source, document_mode="format", template_improvement=True,
-        )
+    structured, formatted = DocumentFormattingService.format_transcript(
+        source, document_mode="format", template_improvement=True,
+    )
     formatted, local_fallback = DocumentFormattingService.render_template_layout(
         html, structured, formatted, {},
     )
