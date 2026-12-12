@@ -140,13 +140,7 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         raise HTTPException(status_code=422, detail="Choose either AI drafting or formatting-only mode.")
     if drafting_mode and document_mode == "format":
         document_mode = "draft"
-    formatting_method = payload.get("formatting_method", "quick")
-    if formatting_method not in {"quick", "ai"}:
-        raise HTTPException(422, "Choose AI Format or Quick Format.")
-    if formatting_method == "quick" and document_mode == "draft":
-        raise HTTPException(422, "Quick Format supports presentation-only formatting, not AI document drafting.")
-    if formatting_method == "ai":
-        require_ai_processing_enabled(db, user)
+    require_ai_processing_enabled(db, user)
 
     metadata_keys = {"formatting_mode", "jurisdiction", "legal_category", "document_type"}
     template_improvement = document.source_type == "template"
@@ -204,9 +198,7 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         if value.strip():
             clean_legal_draft_details[field] = value.strip()
 
-    if formatting_method == "quick":
-        structured, html = DocumentFormattingService._template_source_fallback(source)
-    elif template_improvement and not DocumentFormattingService.can_apply_template_layout(original_source):
+    if template_improvement and not DocumentFormattingService.can_apply_template_layout(original_source):
         safe_original, _ = sanitize_editor_html(original_source)
         structured, html = ({"blocks": [], "formatting_fallback": True,
                              "formatting_fallback_reason": "unsupported_source_structure"}, safe_original)
@@ -243,59 +235,20 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         _, after = sanitize_editor_html(html)
         if re.sub(r"\s+", " ", before).strip() != re.sub(r"\s+", " ", after).strip():
             raise HTTPException(422, "Improvement changed source wording. Original document retained.")
-    latest = db.query(DocumentFormatVersion).filter(
-        DocumentFormatVersion.document_id == document.id
-    ).order_by(DocumentFormatVersion.version_number.desc()).first()
-    version = DocumentFormatVersion(
-        document_id=document.id,
-        version_number=(latest.version_number + 1) if latest else 1,
-        content_json=structured,
-        content_html=html,
-        legal_metadata={
+    if formatting_fallback:
+        raise HTTPException(422, "AI formatting could not safely format this document. Original content retained.")
+    return {
+        "id": None,
+        "content_json": structured,
+        "content_html": html,
+        "legal_metadata": {
             "formatting_mode": "legal" if legal_context else "general",
             "drafting_mode": drafting_mode,
             "document_mode": document_mode,
-            "source": (("template_quick_format" if formatting_method == "quick" else
-                        "template_local_format" if formatting_fallback else "template_improvement")
-                       if template_improvement else ("quick_format" if formatting_method == "quick" else
-                                                     "local_format_fallback" if formatting_fallback else "ai_format")),
-            "formatting_method": ("quick" if formatting_method == "quick" else
-                                  "local" if formatting_fallback else "ai"),
+            "source": "template_improvement" if template_improvement else "ai_format",
             **(legal_context or {}),
         },
-        created_by=uuid.UUID(user.id),
-    )
-    db.add(version)
-    db.flush()
-    document.active_format_version_id = version.id
-    document.updated_by = uuid.UUID(user.id)
-    document.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(version)
-    if GoogleDriveService.connection(db, str(document.owner_user_id)):
-        try:
-            remote = GoogleDriveService.upload_formatted_version(db, str(document.owner_user_id), str(document.id), version.version_number, document.title, version.content_html)
-            version.drive_file_id = remote.get("id")
-            version.drive_web_view_link = remote.get("webViewLink")
-            version.backup_status = "backed_up"
-            version.last_backup_at = datetime.now(timezone.utc)
-            db.commit()
-            db.refresh(version)
-        except HTTPException:
-            db.rollback()
-            version = db.query(DocumentFormatVersion).filter(DocumentFormatVersion.id == version.id).first()
-    if version.backup_status == "backed_up" and not version.canonical_content_sha256:
-        _stage_version_content(db, document, version)
-    return {
-        "id": version.id,
-        "version_number": version.version_number,
-        "content_json": version.content_json,
-        "content_html": version.content_html,
-        "legal_metadata": version.legal_metadata,
-        "formatting_method": ("quick" if formatting_method == "quick" else
-                              "local" if formatting_fallback else "ai"),
-        "backup_status": version.backup_status,
-        "created_at": version.created_at,
+        "backup_status": "unsaved",
     }
 
 
