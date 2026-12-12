@@ -30,6 +30,11 @@ def merge_template_changes(previous, current, updated):
         raise HTTPException(409, "Previous template values are unavailable. Document update blocked.")
     if current == previous:
         return updated
+    if previous == updated:
+        return current
+    # Bound expensive character comparisons and fail closed for unusually large edited documents.
+    if max(len(previous), len(current), len(updated)) > 100_000:
+        raise HTTPException(409, "Edited document is too large for safe automatic merging. Case details remain saved.")
     manual = SequenceMatcher(None, previous, current, autojunk=False).get_opcodes()
     changes = SequenceMatcher(None, previous, updated, autojunk=False).get_opcodes()
     # Only apply changes wholly inside unchanged regions, never across manual edits.
@@ -42,6 +47,12 @@ def merge_template_changes(previous, current, updated):
         if len(matches) != 1:
             raise HTTPException(409, "Updated case details overlap manual document edits. Document update blocked.")
         a, b, x, y = matches[0]
+        # Repeated surrounding text makes character alignment ambiguous.
+        # Require a unique unchanged context in both versions before patching.
+        left, right = max(a, start - 32), min(b, end + 32)
+        context = previous[left:right]
+        if not context or previous.count(context) != 1 or current.count(context) != 1:
+            raise HTTPException(409, "Repeated document text makes automatic updating ambiguous. Case details remain saved.")
         edits.append((x + start - a, x + end - a, updated[new_start:new_end]))
     for start, end, value in reversed(edits):
         current = current[:start] + value + current[end:]
