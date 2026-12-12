@@ -567,10 +567,13 @@ class DocumentFormattingService:
         safe, _ = sanitize_editor_html(original)
         pattern = re.compile(r"<(p|h[1-3])>(.*?)</\1>", re.S)
         matches = list(pattern.finditer(safe))
-        # Lists, quotes, multi-line blocks and standalone images must not be
-        # flattened just to satisfy the model's proposed line layout.
+        # Rich structures are retained verbatim. Apply AI roles only to
+        # uniquely matched, simple top-level paragraphs; never flatten lists,
+        # quotes, images or multi-line blocks to fit the provider's plan.
         if not matches or "".join(m.group(0) for m in matches) != safe:
-            return preserve("complex_source_structure")
+            if local:
+                return preserve(fallback_reason or "invalid_layout_plan")
+            return cls._apply_rich_template_roles(safe, structured), False
         blocks = structured.get("blocks", [])
         if len(matches) == 1 and len(blocks) > 1:
             tag, inner = matches[0].groups()
@@ -581,12 +584,12 @@ class DocumentFormattingService:
                     structured["formatting_fallback_reason"] = fallback_reason
                     return html, local
         if len(matches) != len(blocks):
-            return preserve("source_block_count_mismatch")
+            return (cls._apply_rich_template_roles(safe, structured), False) if not local else preserve(fallback_reason or "source_block_count_mismatch")
         rendered = []
         for match, block in zip(matches, blocks):
             tag, inner = match.groups()
             if re.search(r"<(?:p|h[1-3]|ul|ol|li|blockquote|br|img)\b", inner):
-                return preserve("nested_unsupported_markup")
+                return (cls._apply_rich_template_roles(safe, structured), False) if not local else preserve(fallback_reason or "nested_unsupported_markup")
             try:
                 _, visible = sanitize_editor_html(match.group(0))
             except HTTPException:
@@ -605,20 +608,66 @@ class DocumentFormattingService:
     def _template_source_fallback(cls, source: str) -> tuple[dict, str]:
         return cls._template_layout_result(source)
 
+    @staticmethod
+    def _apply_rich_template_roles(safe: str, structured: dict) -> str:
+        """Promote uniquely matched top-level paragraphs, preserving all other markup."""
+        roles = {}
+        for block in structured.get("blocks", []):
+            key = " ".join(block.get("text", "").split())
+            roles.setdefault(key, []).append(block.get("type"))
+        # Track nesting with a parser rather than matching paragraphs inside lists.
+        class TopLevelParagraphs(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=False)
+                self.depth = 0
+                self.start = None
+                self.spans = []
+                self.offsets = [0]
+                for line in safe.splitlines(keepends=True):
+                    self.offsets.append(self.offsets[-1] + len(line))
+            def offset(self):
+                line, column = self.getpos()
+                return self.offsets[line - 1] + column
+            def handle_starttag(self, tag, attrs):
+                if self.depth == 0 and tag == "p":
+                    self.start = self.offset()
+                if tag not in {"br", "img"}:
+                    self.depth += 1
+            def handle_endtag(self, tag):
+                self.depth = max(0, self.depth - 1)
+                if self.depth == 0 and tag == "p" and self.start is not None:
+                    self.spans.append((self.start, self.offset() + 4))
+                    self.start = None
+        parser = TopLevelParagraphs()
+        parser.feed(safe)
+        candidates = []
+        for start, end in parser.spans:
+            fragment = safe[start:end]
+            if re.search(r"<(?:br|img)\\b", fragment):
+                continue
+            try:
+                _, visible = sanitize_editor_html(fragment)
+            except HTTPException:
+                continue
+            candidates.append((start, end, " ".join(visible.split())))
+        counts = Counter(key for _, _, key in candidates)
+        for start, end, key in reversed(candidates):
+            role = roles.get(key, [])
+            if counts[key] != 1 or len(role) != 1 or role[0] not in {"title", "heading"}:
+                continue
+            tag = "h1" if role[0] == "title" else "h2"
+            fragment = safe[start:end]
+            safe = safe[:start] + re.sub(r"^<p(?=[ >])", "<" + tag, fragment[:-4]) + "</" + tag + ">" + safe[end:]
+        return safe
+
     @classmethod
     def can_apply_template_layout(cls, original: str) -> bool:
-        """Whether the current renderer can safely map AI block roles to source HTML."""
-        if not re.search(r"</?(?:p|h[1-3]|strong|b|em|i|u|s|a)\b", original, re.I):
-            return True
+        """Accept sanitized rich content; retain structure when roles cannot be mapped."""
         try:
-            safe, _ = sanitize_editor_html(original)
+            sanitize_editor_html(original)
         except HTTPException:
             return False
-        matches = list(re.finditer(r"<(p|h[1-3])>(.*?)</\1>", safe, re.S))
-        return bool(matches) and "".join(match.group(0) for match in matches) == safe and all(
-            not re.search(r"<(?:p|h[1-3]|ul|ol|li|blockquote|br|img)\b", match.group(2))
-            for match in matches
-        )
+        return True
 
     @classmethod
     @measure("gemini_ai")
