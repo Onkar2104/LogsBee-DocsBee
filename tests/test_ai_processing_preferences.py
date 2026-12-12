@@ -53,7 +53,7 @@ def test_provider_policy_denies_missing_preference(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         require_ai_processing_enabled(db, object())
     assert exc.value.status_code == 403
-    assert "Quick Format" in exc.value.detail
+    assert "An organization administrator can enable it." in exc.value.detail
 
 
 def test_provider_policy_allows_admin_opt_in(monkeypatch):
