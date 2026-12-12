@@ -1,7 +1,6 @@
 import logging
 import re
 import uuid
-from html import escape as html_escape
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -82,7 +81,7 @@ def export_document_docx(
     safe_html, _ = sanitize_editor_html(content_html)
     try:
         docx_bytes = html_to_docx(
-            f'<h1>{html_escape(document.title)}</h1>{safe_html}',
+            safe_html,
             legal_mode=getattr(document, "formatting_mode", "general") == "legal",
         )
     except Exception as exc:
