@@ -643,18 +643,18 @@ class DocumentFormattingService:
                 self.offsets = [0]
                 for line in safe.splitlines(keepends=True):
                     self.offsets.append(self.offsets[-1] + len(line))
-            def offset(self):
+            def source_position(self):
                 line, column = self.getpos()
                 return self.offsets[line - 1] + column
             def handle_starttag(self, tag, attrs):
                 if self.depth == 0 and tag == "p":
-                    self.start = self.offset()
+                    self.start = self.source_position()
                 if tag not in {"br", "img"}:
                     self.depth += 1
             def handle_endtag(self, tag):
                 self.depth = max(0, self.depth - 1)
                 if self.depth == 0 and tag == "p" and self.start is not None:
-                    self.spans.append((self.start, self.offset() + 4))
+                    self.spans.append((self.start, self.source_position() + 4))
                     self.start = None
         parser = TopLevelParagraphs()
         parser.feed(safe)
