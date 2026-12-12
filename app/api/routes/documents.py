@@ -289,19 +289,7 @@ def create_document_version(document_id: uuid.UUID, payload: dict, db: Session =
     document.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(version)
-    if GoogleDriveService.connection(db, str(document.owner_user_id)):
-        try:
-            remote = GoogleDriveService.upload_formatted_version(db, str(document.owner_user_id), str(document.id), version.version_number, document.title, version.content_html)
-            version.drive_file_id = remote.get("id")
-            version.drive_web_view_link = remote.get("webViewLink")
-            version.backup_status = "backed_up"
-            version.last_backup_at = datetime.now(timezone.utc)
-            db.commit()
-        except HTTPException:
-            db.rollback()
-            version = db.query(DocumentFormatVersion).filter(DocumentFormatVersion.id == version.id).first()
-    if version.backup_status == "backed_up" and not version.canonical_content_sha256:
-        _stage_version_content(db, document, version)
+    # Durable pending version is processed by the existing backup worker.
     return {"id": version.id, "version_number": version.version_number, "content_json": version.content_json, "content_html": version.content_html, "legal_metadata": version.legal_metadata, "backup_status": version.backup_status, "created_at": version.created_at}
 
 @router.put("/{document_id}/versions/{version_id}")
@@ -341,26 +329,7 @@ def replace_document_version(document_id: uuid.UUID, version_id: uuid.UUID, payl
     db.commit()
     db.refresh(version)
 
-    if GoogleDriveService.connection(db, str(document.owner_user_id)):
-        try:
-            if version.drive_file_id:
-                remote = GoogleDriveService.update_drive_document(db, str(document.owner_user_id), version.drive_file_id, f"{document.title} - Formatted v{version.version_number}", html)
-            else:
-                remote = GoogleDriveService.upload_formatted_version(db, str(document.owner_user_id), str(document.id), version.version_number, document.title, html)
-            version.drive_file_id = remote.get("id")
-            version.drive_web_view_link = remote.get("webViewLink") or version.drive_web_view_link
-            version.backup_status = "backed_up"
-            version.last_backup_at = datetime.now(timezone.utc)
-            db.commit()
-        except HTTPException:
-            db.rollback()
-            version = db.query(DocumentFormatVersion).filter(
-                DocumentFormatVersion.id == version_id,
-                DocumentFormatVersion.document_id == document.id,
-            ).first()
-    db.refresh(version)
-    if version.backup_status == "backed_up" and not version.canonical_content_sha256:
-        _stage_version_content(db, document, version)
+    # Durable pending version is processed by the existing backup worker.
     return {"id": version.id, "version_number": version.version_number, "content_json": version.content_json, "content_html": version.content_html, "legal_metadata": version.legal_metadata, "backup_status": version.backup_status, "created_at": version.created_at, "updated_at": version.updated_at}
 
 @router.post("/{document_id}/versions/{version_id}/backup")
