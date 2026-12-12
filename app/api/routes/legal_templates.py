@@ -59,7 +59,8 @@ def write(db, operation, *args, **kwargs):
         version_id = version.id if isinstance(version, LegalTemplateVersion) else None
         db.commit()
         if version_id is not None:
-            # Committed fallback content is eligible for scheduled backup.
+            from app.services.immediate_content_backup import enqueue
+            enqueue(db, LegalTemplateVersion, version_id)
             version = db.get(LegalTemplateVersion, version_id)
             template = db.get(LegalTemplate, version.template_id)
             serialized = version_response(db, template, version)
