@@ -18,7 +18,7 @@ The project is DocsBee (formerly VoiceDocs), a legal document/case management pr
 
 ## Source requirements and status
 
-The approved request is in the original project brief supplied by the user (see `Pasted text.txt` in the Codex attachment, if available). Its core objective: any catalog case/template should support case creation without requiring external AI; deterministic local detection is the default, manual review/configuration is always available, and AI is an explicit optional enhancement protected by existing organization consent. Preserve wording, permissions, versions, storage, and security. Cover every catalog category, case type, primary and supporting template, including custom templates, without claiming perfect automatic recognition. Do not change Quick Format/AI Format behavior or add infrastructure.
+The approved request is in the original project brief supplied by the user (see `Pasted text.txt` in the Codex attachment, if available). Its core objective: any catalog case/template should support case creation without requiring external AI; deterministic local detection is the default, manual review/configuration is always available, and AI is an explicit optional enhancement protected by existing organization consent. Preserve wording, permissions, versions, storage, and security. Cover every catalog category, case type, primary and supporting template, including custom templates, without claiming perfect automatic recognition. Formatting policy has since been superseded by AI-only automatic formatting; do not change local field identification or add infrastructure.
 
 Read these backend documents first:
 
@@ -177,5 +177,5 @@ Alembic migrates only `docsbee_template_test`; the storage suite connects only t
 - Original wording, populated facts, Unicode, supported HTML structure and existing placeholders remain intact. No placeholder is inserted inside a label, word or Unicode sequence. Unknown/ambiguous content is never silently filled.
 - Client mappings are explicit; sensitive-field restrictions, org isolation, sanitized HTML, Drive/encrypted-fallback/backup/15-day retention policies remain unchanged. No confidential content/credentials enter logs.
 - Catalog report/test validation covers every current and newly added catalog entry; it distinguishes workflow coverage from detection accuracy and records multilingual aliases, rules, tests and manual gaps.
-- Template editor integration is completed or explicitly agreed out of scope by product owner; existing Quick Format/AI Format remains intact.
+- Template editor integration is completed or explicitly agreed out of scope by product owner; the current AI-only automatic formatting policy remains intact.
 - Backend full suite, dedicated PostgreSQL integration suite, frontend tests/lint/build and key end-to-end/manual flows are executed and reported truthfully. Measured timings meet targets where applicable or include a documented explanation. Both feature worktrees finish clean; neither feature branch is merged into `main`.
