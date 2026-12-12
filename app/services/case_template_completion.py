@@ -4,8 +4,8 @@ from hashlib import sha256
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select, func
-from app.models.document_format_version import DocumentFormatVersion
+from sqlalchemy import select
+from difflib import SequenceMatcher
 
 from app.models.document import Document
 from app.models.legal_template import LegalTemplate, LegalTemplateVersion
@@ -22,6 +22,30 @@ from app.services.legal_template_persistence import save_template_details
 from app.services.legal_template_value_validation import validate_values
 from app.services.legal_case_template_catalog import resolve_case_template
 from app.services.document_association_service import DocumentAssociationService
+
+
+def merge_template_changes(previous, current, updated):
+    """Apply only non-conflicting template changes to the current HTML."""
+    if previous is None:
+        raise HTTPException(409, "Previous template values are unavailable. Document update blocked.")
+    if current == previous:
+        return updated
+    manual = SequenceMatcher(None, previous, current, autojunk=False).get_opcodes()
+    changes = SequenceMatcher(None, previous, updated, autojunk=False).get_opcodes()
+    # Only apply changes wholly inside unchanged regions, never across manual edits.
+    edits = []
+    for tag, start, end, new_start, new_end in changes:
+        if tag == "equal":
+            continue
+        matches = [(a, b, x, y) for kind, a, b, x, y in manual
+                   if kind == "equal" and a < start and end < b]
+        if len(matches) != 1:
+            raise HTTPException(409, "Updated case details overlap manual document edits. Document update blocked.")
+        a, b, x, y = matches[0]
+        edits.append((x + start - a, x + end - a, updated[new_start:new_end]))
+    for start, end, value in reversed(edits):
+        current = current[:start] + value + current[end:]
+    return current
 
 
 class CaseTemplateCompletion:
@@ -64,9 +88,10 @@ class CaseTemplateCompletion:
         return case, client, version, doc
 
     @staticmethod
-    def _state(db, case, client, version, doc):
+    def _state(db, case, client, version, doc, *, content=None, include_original=False):
         template = db.get(LegalTemplate, version.template_id)
-        content = TemplateContentStorage.resolve(db, template, version)["content_html"]
+        if content is None:
+            content = TemplateContentStorage.resolve(db, template, version)["content_html"]
         schema = TemplateFieldSchema.model_validate(version.field_schema)
         safe = {"schema_version": 1, "fields": [f.model_dump(mode="json")
                 for f in schema.fields if not f.sensitive]}
@@ -82,11 +107,15 @@ class CaseTemplateCompletion:
         except (ValueError, TypeError):
             previous, original = None, None
         refresh_token = sha256(json.dumps([str(doc.id), str(version.id), doc.content, doc.template_values_snapshot, snapshot, rendered["content_html"]], ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-        return {"refresh_token": refresh_token, **rendered, **detect_missing_fields(content, version.field_schema, checked["values"]),
+        result = {"refresh_token": refresh_token, **rendered, **detect_missing_fields(content, version.field_schema, checked["values"]),
                 "values": snapshot, "case_id": case.id, "primary_document_id": doc.id,
                 "template_completion_status": case.template_completion_status,
                 "refresh_required": previous != snapshot,
                 "manual_edits_detected": original is None or original != doc.content}
+        if include_original:
+            result["_original"] = original
+            result["_template_content"] = content
+        return result
 
     @classmethod
     def inspect(cls, db, user, case_id):
@@ -112,37 +141,23 @@ class CaseTemplateCompletion:
     def complete(cls, db, user, case_id, *, refresh=False, finalize=False, expected_refresh_token=None, preserve_manual_edits=False):
         try:
             case, client, version, doc = cls._load(db, user, case_id, write=True)
-            state = cls._state(db, case, client, version, doc)
+            state = cls._state(db, case, client, version, doc, include_original=True)
+            template_content = state.pop("_template_content")
+            original = state.pop("_original")
             if state["errors"] or (finalize and not state["ready_to_finalize"]):
                 raise HTTPException(422, "Resolve invalid or missing required fields first.")
             preserved_version_id = None
             if refresh:
                 if expected_refresh_token != state["refresh_token"]:
                     raise HTTPException(409, "Document or case details changed. Reload the preview before refreshing.")
-                if state["manual_edits_detected"] and not preserve_manual_edits:
-                    raise HTTPException(409, "Primary document has manual edits; preserve them before refreshing.")
                 if not state["refresh_required"]:
                     raise HTTPException(409, "Document is already up to date.")
-                if state["manual_edits_detected"]:
-                    from app.services.document_formatting_service import sanitize_editor_html
-                    html, plain = sanitize_editor_html(doc.content)
-                    if html != doc.content:
-                        raise HTTPException(409, "Current content cannot be preserved exactly by the version editor. Refresh blocked.")
-                    latest = db.scalar(select(func.max(DocumentFormatVersion.version_number)).where(DocumentFormatVersion.document_id == doc.id)) or 0
-                    saved = DocumentFormatVersion(document_id=doc.id, version_number=latest + 1,
-                        content_html=html, content_json={"blocks": [{"type": "paragraph", "text": plain}]},
-                        legal_metadata={"formatting_mode": doc.formatting_mode, "jurisdiction": doc.jurisdiction,
-                            "legal_category": doc.legal_category, "document_type": doc.document_type,
-                            "source": "pre_template_refresh"},
-                        created_by=ClientService.require_permission(user, "cases.update")[1])
-                    db.add(saved)
-                    db.flush()
-                    preserved_version_id = saved.id
+                merged = merge_template_changes(original, doc.content, state["content_html"])
                 was_external = doc.fallback_created_at is None
                 doc.canonical_content_sha256 = None
                 if was_external:
                     doc.fallback_created_at = datetime.now(timezone.utc)
-                doc.content = state["content_html"]
+                doc.content = merged
                 doc.template_values_snapshot = json.dumps(state["values"], ensure_ascii=False, allow_nan=False)
                 if was_external:
                     from sqlalchemy.orm.attributes import flag_modified
@@ -161,7 +176,7 @@ class CaseTemplateCompletion:
                 case.finalized_at = case.finalized_by = None
             case.updated_by = ClientService.require_permission(user, "cases.update")[1]
             db.flush()
-            result = cls._state(db, case, client, version, doc)
+            result = cls._state(db, case, client, version, doc, content=template_content)
             result["preserved_version_id"] = preserved_version_id
             ClientService.commit(db)
             return result
