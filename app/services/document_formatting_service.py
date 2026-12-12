@@ -112,7 +112,7 @@ OUTPUT_SCHEMA = {
 
 
 class _SafeHtmlParser(HTMLParser):
-    ALLOWED = {"p", "h1", "h2", "h3", "strong", "b", "em", "i", "u", "s", "ul", "ol", "li", "blockquote", "br", "a", "img"}
+    ALLOWED = {"p", "h1", "h2", "h3", "strong", "b", "em", "i", "u", "s", "ul", "ol", "li", "blockquote", "br", "a", "img", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "span"}
     VOID = {"br", "img"}
     DROP_CONTENT = {"script", "style", "iframe", "object", "svg", "math"}
 
@@ -152,7 +152,7 @@ class _SafeHtmlParser(HTMLParser):
             alt = escape((attributes.get("alt") or "")[:200], quote=True)
             self.output.append(f'<img src="{source}" alt="{alt}">')
             return
-        if tag in {"p", "h1", "h2", "h3", "li", "blockquote"} and self.plain and not self.plain[-1].endswith("\n"):
+        if tag in {"p", "h1", "h2", "h3", "li", "blockquote", "td", "th", "tr"} and self.plain and not self.plain[-1].endswith("\n"):
             self.plain.append("\n")
         attributes = dict(attrs)
         extra = ""
@@ -160,6 +160,24 @@ class _SafeHtmlParser(HTMLParser):
             href = (attributes.get("href") or "").strip()
             if href.startswith(("https://", "http://", "mailto:")):
                 extra = f' href="{escape(href, quote=True)}" target="_blank" rel="noopener noreferrer nofollow"'
+        if tag in {"p", "h1", "h2", "h3", "span", "td", "th"}:
+            styles = []
+            for declaration in (attributes.get("style") or "").split(";"):
+                name, separator, value = declaration.partition(":")
+                if not separator:
+                    continue
+                name, value = name.strip().lower(), value.strip().lower()
+                if (name == "text-align" and value in {"left", "right", "center", "justify"}) or (
+                    name == "font-size" and re.fullmatch(r"(?:[89]|[1-6][0-9]|7[0-2])(?:px|pt)", value)
+                ):
+                    styles.append(f"{name}: {value}")
+            if styles:
+                extra += f' style="{escape("; ".join(styles), quote=True)}"'
+        if tag in {"td", "th"}:
+            for name in ("colspan", "rowspan"):
+                value = attributes.get(name) or ""
+                if re.fullmatch(r"[1-9][0-9]?", value):
+                    extra += f' {name}="{value}"'
         self.output.append(f"<{tag}{extra}>")
         if tag not in self.VOID:
             self.stack.append(tag)
@@ -174,7 +192,7 @@ class _SafeHtmlParser(HTMLParser):
             current = self.stack.pop()
             self.output.append(f"</{current}>")
             if current == tag:
-                if current in {"p", "h1", "h2", "h3", "li", "blockquote"}:
+                if current in {"p", "h1", "h2", "h3", "li", "blockquote", "td", "th", "tr"}:
                     self.plain.append("\n")
                 break
 
@@ -562,7 +580,7 @@ class DocumentFormattingService:
         def preserve(reason):
             structured["formatting_fallback_reason"] = reason
             return safe, True
-        if not re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img)\b", original, re.I):
+        if not re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img|table|thead|tbody|tr|td|th|span)\b", original, re.I):
             return html, local
         safe, _ = sanitize_editor_html(original)
         pattern = re.compile(r"<(p|h[1-3])>(.*?)</\1>", re.S)
