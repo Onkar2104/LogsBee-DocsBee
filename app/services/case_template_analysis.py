@@ -17,7 +17,6 @@ from app.services.legal_template_analysis import analyze_template
 from app.services.ai_processing_policy import require_ai_processing_enabled
 from app.services.legal_template_placeholders import extract_placeholders, validate_placeholders
 from app.services.template_content_storage import TemplateContentStorage
-from app.services.content_backup_worker import backup_custom_template_after_commit
 from app.services.legal_template_analysis_validation import compile_analysis, parse_source
 from app.schemas.legal_template_fields import TemplateFieldConfirmation
 from sqlalchemy import select
@@ -235,7 +234,7 @@ class CaseTemplateAnalysis:
                     version.analyzed_at = utc_now()
                     version.analysis_status = "completed"
                 db.commit()
-            backup_custom_template_after_commit(db, version_id)
+            # Committed fallback content is eligible for scheduled backup.
             return {**response, "status": "completed", "requires_review": False}
         except (ValueError, KeyError, TypeError) as exc:
             db.rollback()
@@ -309,6 +308,6 @@ class CaseTemplateAnalysis:
             version.analyzed_at = utc_now()
             version.analysis_status = "completed"
             db.commit()
-        backup_custom_template_after_commit(db, confirmation.version_id)
+        # Committed fallback content is eligible for scheduled backup.
         return {"template_id": confirmation.template_id, "version_id": confirmation.version_id,
                 "status": "completed", "idempotent": False}
