@@ -120,7 +120,7 @@ def legal_draft_preflight(
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail="Select a valid legal category and document type first.") from exc
     source = DocumentService._with_content(db, document).content
-    if re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img)\b", source, re.IGNORECASE):
+    if re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img|table|thead|tbody|tr|td|th|span)\b", source, re.IGNORECASE):
         source, _images = DocumentFormattingService.prepare_source_with_image_placeholders(source)
     return assess_legal_draft_completeness(source, legal_context)
 
@@ -169,7 +169,7 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
     source_identity = (document.content, document.title, document.formatting_mode, document.jurisdiction, document.legal_category, document.document_type, document.document_language, document.active_format_version_id)
     original_source = source
     images = {}
-    if re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img)\b", source, re.IGNORECASE):
+    if re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img|table|thead|tbody|tr|td|th|span)\b", source, re.IGNORECASE):
         source, images = DocumentFormattingService.prepare_source_with_image_placeholders(source)
     legal_context = None
     if document.formatting_mode == "legal":
