@@ -230,15 +230,14 @@ def format_template(template_id: UUID, data: TemplateFormatRequest,
     template = Repository.get_managed(db, user, template_id)
     if template.status == "archived":
         raise HTTPException(409, "Archived templates cannot be formatted.")
-    if data.formatting_method == "ai":
-        require_ai_processing_enabled(db, user)
+    require_ai_processing_enabled(db, user)
     # Release the read transaction before the external formatting request.
     db.rollback()
     formatted, local_fallback = format_template_content(
-        data.original_content_html, data.formatting_method, db=db, user=user)
-    return {"formatted_content_html": formatted,
-            "formatting_method": ("quick" if data.formatting_method == "quick" else
-                                  "local" if local_fallback else "ai")}
+        data.original_content_html, "ai", db=db, user=user)
+    if local_fallback:
+        raise HTTPException(422, "AI could not safely format the template. Original content retained. Please retry.")
+    return {"formatted_content_html": formatted, "formatting_method": "ai"}
 
 
 @router.post("/{template_id}/versions/{version_id}/revision", response_model=TemplateVersionResponse, status_code=201)
