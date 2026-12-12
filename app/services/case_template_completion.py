@@ -89,8 +89,8 @@ class CaseTemplateCompletion:
 
     @staticmethod
     def _state(db, case, client, version, doc, *, content=None, include_original=False):
-        template = db.get(LegalTemplate, version.template_id)
         if content is None:
+            template = db.get(LegalTemplate, version.template_id)
             content = TemplateContentStorage.resolve(db, template, version)["content_html"]
         schema = TemplateFieldSchema.model_validate(version.field_schema)
         safe = {"schema_version": 1, "fields": [f.model_dump(mode="json")
@@ -99,13 +99,15 @@ class CaseTemplateCompletion:
         values.update(map_case_fields(case, safe, account_id=case.account_id, client_id=client.id))
         values.update(load_case_details(db, case, safe, account_id=case.account_id, client_id=client.id))
         checked = validate_values(version.field_schema, values)
-        rendered = render_template(content, version.field_schema, values)
         snapshot = {f.key: checked["values"].get(f.key) for f in schema.fields if not f.sensitive}
         try:
             previous = json.loads(doc.template_values_snapshot or "null")
-            original = render_template(content, version.field_schema, previous)["content_html"] if isinstance(previous, dict) else None
+            original = render_template(content, version.field_schema, previous)["content_html"] if isinstance(previous, dict) and previous != snapshot else None
         except (ValueError, TypeError):
             previous, original = None, None
+        rendered = render_template(content, version.field_schema, values)
+        if previous == snapshot:
+            original = rendered["content_html"]
         refresh_token = sha256(json.dumps([str(doc.id), str(version.id), doc.content, doc.template_values_snapshot, snapshot, rendered["content_html"]], ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
         result = {"refresh_token": refresh_token, **rendered, **detect_missing_fields(content, version.field_schema, checked["values"]),
                 "values": snapshot, "case_id": case.id, "primary_document_id": doc.id,
@@ -149,7 +151,7 @@ class CaseTemplateCompletion:
             preserved_version_id = None
             if refresh:
                 if expected_refresh_token != state["refresh_token"]:
-                    raise HTTPException(409, "Document or case details changed. Reload the preview before refreshing.")
+                    raise HTTPException(409, "Document or case details changed. Reload case details before retrying.")
                 if not state["refresh_required"]:
                     raise HTTPException(409, "Document is already up to date.")
                 merged = merge_template_changes(original, doc.content, state["content_html"])
