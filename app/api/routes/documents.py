@@ -194,9 +194,8 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
             clean_legal_draft_details[field] = value.strip()
 
     if template_improvement and not DocumentFormattingService.can_apply_template_layout(original_source):
-        safe_original, _ = sanitize_editor_html(original_source)
-        structured, html = ({"blocks": [], "formatting_fallback": True,
-                             "formatting_fallback_reason": "unsupported_source_structure"}, safe_original)
+        logger.info("AI formatting rejected before provider call (reason=unsupported_source_structure)")
+        raise HTTPException(422, "This document contains a layout that AI improvement cannot safely process yet. Original content retained.")
     else:
         structured, html = DocumentFormattingService.format_transcript(
             source,
@@ -234,7 +233,7 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
             raise HTTPException(422, "Improvement changed source wording. Original document retained.")
     if formatting_fallback:
         logger.info("AI formatting rejected safely (reason=%s)", fallback_reason or "unknown")
-        if fallback_reason in {"unsupported_source_structure", "nested_unsupported_markup", "source_block_count_mismatch"}:
+        if fallback_reason in {"unsupported_source_structure", "nested_unsupported_markup", "source_block_count_mismatch", "complex_source_structure", "source_text_mapping_mismatch", "unsafe_source_markup"}:
             raise HTTPException(422, "AI could not safely improve this document layout. Original content retained. Try simplifying complex layout or retry formatting.")
         raise HTTPException(422, "AI could not produce a safe formatting result. Original content retained. Please retry.")
     return {
