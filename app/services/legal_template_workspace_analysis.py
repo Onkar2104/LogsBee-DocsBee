@@ -12,7 +12,6 @@ from app.services.legal_template_activation import LegalTemplateActivation
 from app.services.legal_template_workspace import LegalTemplateWorkspace
 from app.services.legal_template_placeholders import validate_placeholders
 from app.services.template_content_storage import TemplateContentStorage
-from app.services.content_backup_worker import backup_custom_template_after_commit
 from app.services.ai_processing_policy import require_ai_processing_enabled
 from app.schemas.legal_template_fields import TemplateFieldSchema
 
@@ -76,7 +75,7 @@ class WorkspaceAnalysis:
             result = {"version_id": version_id, "analysis_status": activated.analysis_status,
                       "activated": True}
             db.commit()
-            backup_custom_template_after_commit(db, version_id)
+            # Committed fallback content is eligible for scheduled backup.
             return result
         except Exception:
             db.rollback()
@@ -91,7 +90,7 @@ class WorkspaceAnalysis:
         except Exception:
             db.rollback()
             raise
-        backup_custom_template_after_commit(db, version_id)
+        # Committed fallback content is eligible for scheduled backup.
         return cls.analyze_saved(db, user, template_id, version_id)
 
     @classmethod
@@ -148,7 +147,7 @@ class WorkspaceAnalysis:
                 db.flush()
                 LegalTemplateActivation.activate(db, user, template_id, version_id)
             db.commit()
-            backup_custom_template_after_commit(db, version_id)
+            # Committed fallback content is eligible for scheduled backup.
             return {"version_id": version_id, "analysis_status": status,
                     "activated": status == "completed"}
         except Exception:
