@@ -30,7 +30,6 @@ from app.services.legal_template_workspace import LegalTemplateWorkspace
 from app.services.legal_template_formatting import format_template_content
 from app.services.template_content_storage import TemplateContentStorage
 from app.models.legal_template import LegalTemplate, LegalTemplateVersion
-from app.services.content_backup_worker import backup_custom_template_after_commit
 from app.services.ai_processing_policy import require_ai_processing_enabled
 from app.services.local_template_field_analysis import detect_template_fields
 from app.services.legal_template_analysis_validation import compile_analysis
@@ -60,7 +59,7 @@ def write(db, operation, *args, **kwargs):
         version_id = version.id if isinstance(version, LegalTemplateVersion) else None
         db.commit()
         if version_id is not None:
-            backup_custom_template_after_commit(db, version_id)
+            # Committed fallback content is eligible for scheduled backup.
             version = db.get(LegalTemplateVersion, version_id)
             template = db.get(LegalTemplate, version.template_id)
             serialized = version_response(db, template, version)
