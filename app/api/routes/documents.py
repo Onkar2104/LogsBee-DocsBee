@@ -207,6 +207,7 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
             additional_legal_details=clean_legal_draft_details,
             template_improvement=template_improvement,
         )
+    fallback_reason = structured.get("formatting_fallback_reason")
     formatting_fallback = bool(structured.pop("formatting_fallback", False))
     if template_improvement:
         html, renderer_fallback = DocumentFormattingService.render_template_layout(
@@ -215,6 +216,7 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         if formatting_fallback:
             logger.info("Template document formatting used local layout (category=%s)",
                         structured.get("formatting_fallback_reason") or "provider_fallback")
+        fallback_reason = structured.get("formatting_fallback_reason") or fallback_reason
         # Store the actual resulting visible content, not an unused AI plan.
         _, visible = sanitize_editor_html(html)
         structured = {"blocks": [{"type": "paragraph", "text": visible}]}
@@ -231,7 +233,10 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         if re.sub(r"\s+", " ", before).strip() != re.sub(r"\s+", " ", after).strip():
             raise HTTPException(422, "Improvement changed source wording. Original document retained.")
     if formatting_fallback:
-        raise HTTPException(422, "AI formatting could not safely format this document. Original content retained.")
+        logger.info("AI formatting rejected safely (reason=%s)", fallback_reason or "unknown")
+        if fallback_reason in {"unsupported_source_structure", "nested_unsupported_markup", "source_block_count_mismatch"}:
+            raise HTTPException(422, "AI could not safely improve this document layout. Original content retained. Try simplifying complex layout or retry formatting.")
+        raise HTTPException(422, "AI could not produce a safe formatting result. Original content retained. Please retry.")
     return {
         "id": None,
         "content_json": structured,
