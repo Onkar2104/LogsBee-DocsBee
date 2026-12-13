@@ -12,12 +12,11 @@ from app.services.case_service import CaseService
 from app.services.client_service import ClientService
 from app.services.case_template_selection import CaseTemplateSelectionService
 from app.services.legal_case_template_catalog import resolve_case_template
-from app.services.local_template_field_analysis import detect_template_fields
 from app.services.legal_template_analysis import analyze_template
 from app.services.legal_template_placeholders import extract_placeholders, validate_placeholders
 from app.services.template_content_storage import TemplateContentStorage
 from app.services.immediate_content_backup import enqueue
-from app.services.legal_template_analysis_validation import compile_analysis, parse_source
+from app.services.legal_template_analysis_validation import compile_analysis
 from app.schemas.legal_template_fields import TemplateFieldConfirmation
 from sqlalchemy import select
 
@@ -107,7 +106,7 @@ class CaseTemplateAnalysis:
                     raise
 
     @classmethod
-    def prepare(cls, db, user, client_id, data, method="local"):
+    def prepare(cls, db, user, client_id, data, method="ai"):
         def load(template_id=None, version_id=None, *, lock=False):
             pinned = data
             if version_id is not None:
@@ -117,14 +116,14 @@ class CaseTemplateAnalysis:
         return cls._prepare(db, user, load, method=method)
 
     @classmethod
-    def prepare_supporting(cls, db, user, case_id, template_id, version_id, method="local"):
+    def prepare_supporting(cls, db, user, case_id, template_id, version_id, method="ai"):
         def load(tid=None, vid=None, *, lock=False):
             return cls._load_supporting(db, user, case_id, tid or template_id,
                                         vid or version_id, lock=lock)
         return cls._prepare(db, user, load, method=method)
 
     @classmethod
-    def _prepare(cls, db, user, load, *, method="local"):
+    def _prepare(cls, db, user, load, *, method="ai"):
         """Own transaction boundaries; never call from atomic case creation."""
         try:
             template, version = load()
@@ -153,7 +152,7 @@ class CaseTemplateAnalysis:
                 # to an external provider. Do not infer party roles or silently
                 # complete an empty or partially declared schema.
                 local_result = None
-                if method not in {"local", "ai"}:
+                if method != "ai":
                     raise HTTPException(422, "Unsupported field detection method.")
                 if not cached:
                     try:
@@ -174,49 +173,7 @@ class CaseTemplateAnalysis:
                 if local_result is not None:
                     result = local_result
                 else:
-                    # Detection is local and read-only. Suggestions remain
-                    # uncommitted until a user reviews and configures them.
-                    detection = detect_template_fields(
-                        source, language, template.legal_category, template.case_type)
-                    if method == "ai":
-                        try:
-                            ai_result = analyze_template(source, language, single_attempt=True)
-                            source_parser = parse_source(source)
-                            fields = {field["key"]: field for field in ai_result["field_schema"]["fields"]}
-                            findings = []
-                            for item in ai_result.get("insertions", []):
-                                field = fields.get(item["key"])
-                                if not field:
-                                    continue
-                                text_node = source_parser.nodes[item["node"]]
-                                findings.append({**field, "field_key": item["key"],
-                                                 "field_type": field["field_type"],
-                                                 "confidence": "requires_review",
-                                                 "reason": "ai_suggestion", "node": item["node"],
-                                                 "start": item["offset"], "end": item["offset"],
-                                                 "source_text": text_node,
-                                                 "insertion_offset": item["offset"]})
-                            detection["findings"] = detection["findings"] + findings
-                            detection["detection_method"] = "ai"
-                        except HTTPException:
-                            detection["detection_method"] = "local"
-                            detection["ai_error"] = "AI detection is unavailable. Local suggestions are still ready for review."
-                        except (ValueError, KeyError, TypeError):
-                            detection["detection_method"] = "local"
-                            detection["ai_error"] = "AI detection could not complete. Local suggestions are still ready for review."
-                    else:
-                        detection["detection_method"] = "local"
-                    db.rollback()
-                    return {**response, "status": "review_required",
-                            "requires_review": detection["requires_review"],
-                            "source_hash": detection["source_hash"],
-                            "language": detection["language"],
-                            "findings": detection["findings"],
-                            "unresolved": detection["unresolved"],
-                            "catalog_field_keys": detection["catalog_field_keys"],
-                            "source_nodes": detection["source_nodes"],
-                            "detection_method": detection["detection_method"],
-                            **({"ai_error": detection["ai_error"]} if detection.get("ai_error") else {})}
+                    result = analyze_template(source, language, single_attempt=True)
                 if result["analysis_content_hash"] != digest:
                     raise ValueError("Analysis hash mismatch.")
                 validate_placeholders(result["content_html"], result["field_schema"])
