@@ -73,59 +73,65 @@ def _preparation_context():
     return template, version
 
 
-def test_case_local_detection_never_calls_external_analysis(monkeypatch):
+@pytest.mark.parametrize("supporting", [False, True])
+def test_automatic_ai_preparation_persists_and_reuses_fields(monkeypatch, supporting):
     from app.services import case_template_analysis as module
     from app.schemas.case import CaseCreationRequest
+    from app.services.legal_template_analysis_validation import compile_analysis
 
     template, version = _preparation_context()
+    calls, commits, backups = [], [], []
     monkeypatch.setattr(CaseTemplateAnalysis, "_analysis_lock",
                         staticmethod(lambda *_: nullcontext()))
-    monkeypatch.setattr(CaseTemplateAnalysis, "_load",
-                        staticmethod(lambda *_args, **_kwargs: (template, version)))
-    monkeypatch.setattr(module, "analyze_template",
-                        lambda *_args, **_kwargs: pytest.fail("Local Detection called AI"))
-    db = SimpleNamespace(rollback=lambda: None)
+    for name in ("_load", "_load_supporting"):
+        monkeypatch.setattr(CaseTemplateAnalysis, name,
+                            staticmethod(lambda *args, **kwargs: (template, version)))
+    monkeypatch.setattr(module.TemplateContentStorage, "reopen_for_write", lambda *args: None)
+    monkeypatch.setattr(module, "enqueue", lambda *args: backups.append(args))
+    def analyze(source, language, *, single_attempt):
+        calls.append((source, language, single_attempt))
+        result = compile_analysis(source, {
+            "field_schema": {"schema_version": 1, "fields": [{
+                "key": "details.full_name", "label": "Name", "field_type": "text",
+                "required": True, "sensitive": False}]},
+            "insertions": [{"node": 0, "offset": 5, "key": "details.full_name"}],
+        })
+        return {**result, "analysis_content_hash": sha256(source.encode()).hexdigest()}
+    monkeypatch.setattr(module, "analyze_template", analyze)
+    db = SimpleNamespace(rollback=lambda: None, commit=lambda: commits.append(True))
     request = CaseCreationRequest(case_title="Test", case_type="divorce-petition-draft",
                                   legal_category="family-matrimonial-law",
                                   template={"template_id": template.id, "version_id": version.id})
-    result = CaseTemplateAnalysis.prepare(db, None, uuid4(), request, method="local")
-    assert result["status"] == "review_required"
-    assert result["findings"][0]["field_key"] == "details.full_name"
-    assert result["detection_method"] == "local"
-    assert result["source_nodes"][0]["text"] == "Name:"
-
-
-def test_supporting_template_preparation_uses_the_same_local_only_engine(monkeypatch):
-    from app.services import case_template_analysis as module
-
-    template, version = _preparation_context()
-    monkeypatch.setattr(CaseTemplateAnalysis, "_load_supporting",
-                        staticmethod(lambda *_args, **_kwargs: (template, version)))
-    monkeypatch.setattr(CaseTemplateAnalysis, "_analysis_lock",
-                        staticmethod(lambda *_: nullcontext()))
-    monkeypatch.setattr(module, "analyze_template",
-                        lambda *_args, **_kwargs: pytest.fail("Local supporting detection called AI"))
-    db = SimpleNamespace(rollback=lambda: None)
-    result = CaseTemplateAnalysis.prepare_supporting(db, None, uuid4(), template.id, version.id)
-    assert result["detection_method"] == "local"
-    assert result["findings"][0]["field_key"] == "details.full_name"
+    def prepare():
+        if supporting:
+            return CaseTemplateAnalysis.prepare_supporting(db, None, uuid4(), template.id, version.id)
+        return CaseTemplateAnalysis.prepare(db, None, uuid4(), request)
+    for _ in range(2):
+        result = prepare()
+        assert result["status"] == "completed"
+        assert result["requires_review"] is False
+    assert calls == [("<p>Name:</p>", "en", True)]
+    assert version.content_html == "<p>Name: {{details.full_name}}</p>"
+    assert version.analysis_status == "completed"
+    assert version.analyzed_at is not None
+    assert len(commits) == len(backups) == 1
 
 
 @pytest.mark.parametrize("error", [HTTPException(504), HTTPException(429), HTTPException(503)])
-def test_optional_ai_failure_returns_local_review_and_generic_error(monkeypatch, error):
+def test_ai_failure_leaves_template_pending_without_local_fallback(monkeypatch, error):
     from app.services import case_template_analysis as module
 
     template, version = _preparation_context()
     monkeypatch.setattr(CaseTemplateAnalysis, "_analysis_lock",
                         staticmethod(lambda *_: nullcontext()))
-    monkeypatch.setattr(module, "analyze_template", lambda *_args, **_kwargs: (_ for _ in ()).throw(error))
-    db = SimpleNamespace(rollback=lambda: None)
-    result = CaseTemplateAnalysis._prepare(db, None, lambda *args, **kwargs: (template, version),
-                                           method="ai")
-    assert result["status"] == "review_required"
-    assert result["findings"][0]["field_key"] == "details.full_name"
-    assert result["detection_method"] == "local"
-    assert result["ai_error"] and "temporarily" not in result["ai_error"].lower()
+    monkeypatch.setattr(module, "analyze_template", lambda *args, **kwargs: (_ for _ in ()).throw(error))
+    db = SimpleNamespace(rollback=lambda: None, commit=lambda: pytest.fail("Unexpected commit"))
+    with pytest.raises(HTTPException) as exc:
+        CaseTemplateAnalysis._prepare(db, None, lambda *args, **kwargs: (template, version))
+    assert exc.value.status_code == error.status_code
+    assert version.analysis_status == "pending"
+    assert version.content_html == version.original_content_html
+    assert version.analyzed_at is None
 
 
 def test_template_editor_detect_review_confirm_and_persist_without_ai(monkeypatch):
