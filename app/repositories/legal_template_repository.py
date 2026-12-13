@@ -16,7 +16,7 @@ class LegalTemplateRepository:
 
     @classmethod
     def usable_version_predicate(cls, scope):
-        return and_(LegalTemplateVersion.content_expired_at.is_(None), or_(cls.approved_version_predicate(),
+        return and_(LegalTemplateVersion.deleted_at.is_(None), LegalTemplateVersion.content_expired_at.is_(None), or_(cls.approved_version_predicate(),
                    and_(scope == "custom",
                         LegalTemplateVersion.activated_at.is_not(None),
                         LegalTemplateVersion.original_content_html.is_not(None))))
@@ -42,7 +42,7 @@ class LegalTemplateRepository:
             LegalTemplateVersion.template_id == LegalTemplate.id,
             cls.usable_version_predicate(LegalTemplate.template_scope),
         ).correlate(LegalTemplate).exists()
-        return and_(LegalTemplate.status == "published", approved,
+        return and_(LegalTemplate.deleted_at.is_(None), LegalTemplate.status == "published", approved,
                     or_(and_(LegalTemplate.template_scope == "system",
                              LegalTemplate.account_id.is_(None)),
                         and_(LegalTemplate.template_scope == "custom",
@@ -57,7 +57,7 @@ class LegalTemplateRepository:
                 raise HTTPException(403, "Only account administrators can manage templates.")
             predicate = or_(predicate, and_(LegalTemplate.template_scope == "custom",
                                            LegalTemplate.account_id == account_id))
-        return select(LegalTemplate).where(predicate)
+        return select(LegalTemplate).where(predicate, LegalTemplate.deleted_at.is_(None))
 
     @classmethod
     def get_visible(cls, db, user, template_id, *, include_managed=False):
@@ -92,7 +92,8 @@ class LegalTemplateRepository:
     def version_query(cls, db, user, template_id, *, include_managed=False):
         template = cls.get_visible(db, user, template_id, include_managed=include_managed)
         query = select(LegalTemplateVersion).where(
-            LegalTemplateVersion.template_id == template.id)
+            LegalTemplateVersion.template_id == template.id,
+            LegalTemplateVersion.deleted_at.is_(None))
         if not (include_managed and template.template_scope == "custom"):
             query = query.where(cls.usable_version_predicate(template.template_scope))
         return query
