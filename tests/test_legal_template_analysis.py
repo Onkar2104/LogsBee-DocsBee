@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.services import legal_template_analysis as analysis
-from app.services.legal_template_analysis_validation import compile_analysis
+from app.services.legal_template_analysis_validation import compile_analysis, compile_anchor_analysis
 from app.services.legal_template_rendering import render_template
 
 
@@ -22,6 +22,12 @@ def plan(label, key="client.full_name", **kwargs):
     field.update(kwargs)
     return {"field_schema": {"schema_version": 1, "fields": [field]},
             "insertions": [{"node": 0, "offset": len(label), "key": key}]}
+
+
+def anchor_plan(label, key="client.full_name", **kwargs):
+    data = plan(label, key, **kwargs)
+    data["insertions"] = [{"node": 0, "anchor": label, "key": key}]
+    return data
 
 
 @pytest.mark.parametrize("label,name", [
@@ -91,7 +97,7 @@ def test_mocked_ai_success(monkeypatch):
     monkeypatch.setattr(analysis, "settings", SimpleNamespace(gemini_api_key="test", document_ai_timeout_seconds=180, document_ai_fallback_timeout_seconds=60))
     def post(url, **kwargs):
         return httpx.Response(200, request=httpx.Request("POST", url), json={
-            "candidates": [{"content": {"parts": [{"text": json.dumps(plan("Name:"))}]}}]})
+            "candidates": [{"content": {"parts": [{"text": json.dumps(anchor_plan("Name:"))}]}}]})
     monkeypatch.setattr(analysis.httpx, "post", post)
     result = analysis.analyze_template("<p>Name:</p>", "en")
     assert "{{client.full_name}}" in result["content_html"]
@@ -144,7 +150,7 @@ def test_ai_fallback_success(monkeypatch, failures):
         if len(calls) <= failures:
             return httpx.Response(503, request=request)
         return httpx.Response(200, request=request, json={
-            "candidates": [{"content": {"parts": [{"text": json.dumps(plan("Name:"))}]}}]})
+            "candidates": [{"content": {"parts": [{"text": json.dumps(anchor_plan("Name:"))}]}}]})
     monkeypatch.setattr(analysis.httpx, "post", post)
     result = analysis.analyze_template("<p>Name:</p>", "en")
     assert "{{client.full_name}}" in result["content_html"]
@@ -262,7 +268,7 @@ def test_configured_timeouts_and_timeout_fallback(monkeypatch):
         if len(timeouts) == 2:
             return httpx.Response(503, request=httpx.Request("POST", url))
         return httpx.Response(200, request=httpx.Request("POST", url), json={
-            "candidates": [{"content": {"parts": [{"text": json.dumps(plan("Name:"))}]}}]})
+            "candidates": [{"content": {"parts": [{"text": json.dumps(anchor_plan("Name:"))}]}}]})
 
     monkeypatch.setattr(analysis.httpx, "post", post)
     result = analysis.analyze_template("<p>Name:</p>", "en")
@@ -276,14 +282,14 @@ def test_configured_timeouts_and_timeout_fallback(monkeypatch):
 
 @pytest.mark.parametrize("invalid_json,stage,reason", [
     (True, "json_plan", "JSONDecodeError"),
-    (False, "compile_plan", "Invalid insertion offset."),
+    (False, "compile_plan", "Anchor not found."),
 ])
 def test_ai_failure_diagnostics_do_not_expose_source(monkeypatch, caplog, invalid_json, stage, reason):
     monkeypatch.setattr(analysis, "settings", SimpleNamespace(
         gemini_api_key="secret-test-key", document_ai_timeout_seconds=90,
         document_ai_fallback_timeout_seconds=25))
-    data = plan("Confidential label:")
-    data["insertions"][0]["offset"] = 999
+    data = anchor_plan("Confidential label:")
+    data["insertions"][0]["anchor"] = "Absent label:"
     raw = "private-invalid-json" if invalid_json else json.dumps(data)
     monkeypatch.setattr(analysis.httpx, "post", lambda url, **kw:
         httpx.Response(200, request=httpx.Request("POST", url), json={
@@ -298,28 +304,30 @@ def test_ai_failure_diagnostics_do_not_expose_source(monkeypatch, caplog, invali
     assert "secret-test-key" not in caplog.text
 
 
-def test_conflicting_positions_repaired_by_ai(monkeypatch):
-    monkeypatch.setattr(analysis, "settings", SimpleNamespace(
-        gemini_api_key="test", document_ai_timeout_seconds=90,
-        document_ai_fallback_timeout_seconds=25))
-    bad = plan("Name:")
-    bad["field_schema"]["fields"].append({
-        "key": "details.other_name", "label": "Other name", "field_type": "text"})
-    bad["insertions"].append({"node": 0, "offset": 5, "key": "details.other_name"})
-    good = json.loads(json.dumps(bad))
-    good["insertions"][1].update(node=1, offset=11)
+@pytest.mark.parametrize("label", ["Name:", "नाव:", "नाम:"])
+def test_anchor_multilingual(label):
+    result = compile_anchor_analysis(f"<p>{label}</p>", anchor_plan(label))
+    assert label + " {{client.full_name}}" in result["content_html"]
+
+
+@pytest.mark.parametrize("html,anchor,reason", [
+    ("<p>Name:</p>", "Missing:", "Anchor not found"),
+    ("<p>Name: Name:</p>", "Name:", "Ambiguous anchor"),
+    ("<p>Name:</p>", "Na", "safe boundary"),
+])
+def test_invalid_anchor(html, anchor, reason):
+    with pytest.raises(ValueError, match=reason):
+        compile_anchor_analysis(html, anchor_plan(anchor))
+
+
+def test_distinct_anchors_in_same_node():
+    data = anchor_plan("Applicant:")
+    data["field_schema"]["fields"].append({
+        "key": "details.other_name", "label": "Respondent", "field_type": "text"})
+    data["insertions"].append({"node": 0, "anchor": "Respondent:", "key": "details.other_name"})
+    result = compile_anchor_analysis("<p>Applicant: ___ Respondent: ___</p>", data)
+    assert "Applicant: {{client.full_name}}" in result["content_html"]
+    assert "Respondent: {{details.other_name}}" in result["content_html"]
+    data["insertions"][1]["anchor"] = "Applicant:"
     with pytest.raises(ValueError, match="Overlapping insertion locations"):
-        compile_analysis("<p>Name:</p><p>Other name:</p>", bad)
-    calls = []
-    def post(url, **kwargs):
-        calls.append((url, kwargs["json"]))
-        return httpx.Response(200, request=httpx.Request("POST", url), json={
-            "candidates": [{"content": {"parts": [{"text": json.dumps(
-                bad if len(calls) == 1 else good)}]}}]})
-    monkeypatch.setattr(analysis.httpx, "post", post)
-    result = analysis.analyze_template("<p>Name:</p><p>Other name:</p>", "en", single_attempt=True)
-    assert len(calls) == 2
-    assert calls[0][0] == calls[1][0]
-    assert "Correct the previous JSON plan" in calls[1][1]["contents"][-1]["parts"][0]["text"]
-    assert "{{client.full_name}}" in result["content_html"]
-    assert "{{details.other_name}}" in result["content_html"]
+        compile_anchor_analysis("<p>Applicant: ___ Respondent: ___</p>", data)
