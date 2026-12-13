@@ -271,3 +271,27 @@ def test_configured_timeouts_and_timeout_fallback(monkeypatch):
     assert len(delays) == 2
     assert 1 <= delays[0] <= 1.5
     assert 2 <= delays[1] <= 2.5
+
+
+@pytest.mark.parametrize("invalid_json,stage,reason", [
+    (True, "json_plan", "JSONDecodeError"),
+    (False, "compile_plan", "Invalid insertion offset."),
+])
+def test_ai_failure_diagnostics_do_not_expose_source(monkeypatch, caplog, invalid_json, stage, reason):
+    monkeypatch.setattr(analysis, "settings", SimpleNamespace(
+        gemini_api_key="secret-test-key", document_ai_timeout_seconds=90,
+        document_ai_fallback_timeout_seconds=25))
+    data = plan("Confidential label:")
+    data["insertions"][0]["offset"] = 999
+    raw = "private-invalid-json" if invalid_json else json.dumps(data)
+    monkeypatch.setattr(analysis.httpx, "post", lambda url, **kw:
+        httpx.Response(200, request=httpx.Request("POST", url), json={
+            "candidates": [{"content": {"parts": [{"text": raw}]}}]}))
+    with pytest.raises(HTTPException) as exc:
+        analysis.analyze_template("<p>Confidential label:</p>", "en", single_attempt=True)
+    assert exc.value.status_code == 502
+    assert f"stage={stage}" in caplog.text
+    assert f"reason={reason}" in caplog.text
+    assert "Confidential label" not in caplog.text
+    assert "private-invalid-json" not in caplog.text
+    assert "secret-test-key" not in caplog.text
