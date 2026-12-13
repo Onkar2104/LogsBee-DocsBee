@@ -23,7 +23,7 @@ class LegalTemplateWorkspace:
                    version_id=None, field_schema=None):
         """Caller owns commit/rollback. Allow in-place edits only for unreferenced custom workspace versions."""
         template = Repository.get_managed(db, user, template_id, lock=True)
-        if template.status == "archived":
+        if template.deleted_at is not None or template.status == "archived":
             raise HTTPException(409, "Archived templates cannot be edited.")
         try:
             language = normalize_language(language_code)
@@ -51,7 +51,7 @@ class LegalTemplateWorkspace:
                 LegalTemplateVersion.template_id == template.id,
                 LegalTemplateVersion.id == version_id,
             ).with_for_update().execution_options(populate_existing=True))
-            if version is None:
+            if version is None or version.deleted_at is not None:
                 raise HTTPException(404, "Template version not found.")
             if version.content_expired_at is not None:
                 raise HTTPException(410, "Template content has expired.")
@@ -114,13 +114,13 @@ class LegalTemplateWorkspace:
     def create_revision(cls, db, user, template_id, version_id):
         """Copy source content into a new, unactivated workspace draft."""
         template = Repository.get_managed(db, user, template_id, lock=True)
-        if template.status == "archived":
+        if template.deleted_at is not None or template.status == "archived":
             raise HTTPException(409, "Archived templates cannot be edited.")
         source = db.scalar(select(LegalTemplateVersion).where(
             LegalTemplateVersion.template_id == template.id,
             LegalTemplateVersion.id == version_id,
         ))
-        if source is None:
+        if source is None or source.deleted_at is not None:
             raise HTTPException(404, "Template version not found.")
         if source.content_expired_at is not None:
             raise HTTPException(410, "Template content has expired.")
@@ -134,6 +134,7 @@ class LegalTemplateWorkspace:
         existing = db.scalar(select(LegalTemplateVersion).where(
             LegalTemplateVersion.template_id == template.id,
             LegalTemplateVersion.language_code == source.language_code,
+            LegalTemplateVersion.deleted_at.is_(None),
             LegalTemplateVersion.review_status == "draft",
             LegalTemplateVersion.activated_at.is_(None),
             LegalTemplateVersion.published_at.is_(None),
