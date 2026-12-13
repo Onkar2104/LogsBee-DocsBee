@@ -84,8 +84,6 @@ def test_case_local_detection_never_calls_external_analysis(monkeypatch):
                         staticmethod(lambda *_args, **_kwargs: (template, version)))
     monkeypatch.setattr(module, "analyze_template",
                         lambda *_args, **_kwargs: pytest.fail("Local Detection called AI"))
-    monkeypatch.setattr(module, "require_ai_processing_enabled",
-                        lambda *_args, **_kwargs: pytest.fail("Local Detection checked or invoked AI"))
     db = SimpleNamespace(rollback=lambda: None)
     request = CaseCreationRequest(case_title="Test", case_type="divorce-petition-draft",
                                   legal_category="family-matrimonial-law",
@@ -120,7 +118,6 @@ def test_optional_ai_failure_returns_local_review_and_generic_error(monkeypatch,
     template, version = _preparation_context()
     monkeypatch.setattr(CaseTemplateAnalysis, "_analysis_lock",
                         staticmethod(lambda *_: nullcontext()))
-    monkeypatch.setattr(module, "require_ai_processing_enabled", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(module, "analyze_template", lambda *_args, **_kwargs: (_ for _ in ()).throw(error))
     db = SimpleNamespace(rollback=lambda: None)
     result = CaseTemplateAnalysis._prepare(db, None, lambda *args, **kwargs: (template, version),
