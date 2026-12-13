@@ -177,6 +177,9 @@ def analyze_template(html: str, language: str, *, single_attempt: bool = False):
         "Insertion overlaps a blank replacement range.",
         "Analyze reusable text without internal placeholders.",
     }
+    attempts = list(attempts)
+    repair_used = False
+    repair_payload = None
     for index, (model, request_timeout) in enumerate(attempts):
         started_at = time.monotonic()
         stage = "provider_request"
@@ -184,7 +187,8 @@ def analyze_template(html: str, language: str, *, single_attempt: bool = False):
             response = httpx.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                 headers={"x-goog-api-key": settings.gemini_api_key},
-                json=payload, timeout=request_timeout)
+                json=repair_payload or payload, timeout=request_timeout)
+            repair_payload = None
             response.raise_for_status()
             stage = "provider_response"
             body = response.json()
@@ -221,6 +225,18 @@ def analyze_template(html: str, language: str, *, single_attempt: bool = False):
                            index + 1, model, stage, reason,
                            int((time.monotonic() - started_at) * 1000))
             last_status = 502
+            if (single_attempt and not repair_used and stage == "compile_plan"
+                    and reason == "Overlapping insertion locations."):
+                repair_used = True
+                repair_payload = {**payload, "contents": [*payload["contents"],
+                    {"role": "model", "parts": [{"text": json.dumps(raw, ensure_ascii=False)}]},
+                    {"role": "user", "parts": [{"text": (
+                        "Correct the previous JSON plan. Multiple insertions resolve to the same "
+                        "location, including after word-boundary adjustment. Use distinct valid "
+                        "positions at the intended blank or label boundary. Do not place offsets "
+                        "inside words. Preserve all distinct facts and reuse keys for repeated facts. "
+                        "Return the complete corrected JSON plan only.")}]}]}
+                attempts.insert(index + 1, (model, request_timeout))
         if index + 1 < len(attempts):
             time.sleep(min(5.0, 2 ** index + random.uniform(0, 0.5)))
     raise HTTPException(last_status, "AI analysis is temporarily unavailable. Please try again.")
