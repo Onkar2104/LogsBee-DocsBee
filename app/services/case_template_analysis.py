@@ -16,8 +16,6 @@ from app.services.legal_template_analysis import analyze_template
 from app.services.legal_template_placeholders import extract_placeholders, validate_placeholders
 from app.services.template_content_storage import TemplateContentStorage
 from app.services.immediate_content_backup import enqueue
-from app.services.legal_template_analysis_validation import compile_analysis
-from app.schemas.legal_template_fields import TemplateFieldConfirmation
 from sqlalchemy import select
 
 
@@ -151,7 +149,7 @@ class CaseTemplateAnalysis:
                 # Reuse explicitly declared fields without sending template content
                 # to an external provider. Do not infer party roles or silently
                 # complete an empty or partially declared schema.
-                local_result = None
+                declared_result = None
                 if method != "ai":
                     raise HTTPException(422, "Unsupported field detection method.")
                 if not cached:
@@ -159,19 +157,19 @@ class CaseTemplateAnalysis:
                         keys = extract_placeholders(source)
                         if keys:
                             validate_placeholders(source, version.field_schema)
-                            local_result = {
+                            declared_result = {
                                 "content_html": source,
                                 "field_schema": version.field_schema,
                                 "analysis_content_hash": digest,
                             }
                     except (ValueError, TypeError):
-                        local_result = None
+                        declared_result = None
                 db.rollback()
                 if cached:
                     return {**response, "status": "completed", "requires_review": False}
 
-                if local_result is not None:
-                    result = local_result
+                if declared_result is not None:
+                    result = declared_result
                 else:
                     result = analyze_template(source, language, single_attempt=True)
                 if result["analysis_content_hash"] != digest:
@@ -199,71 +197,3 @@ class CaseTemplateAnalysis:
             db.rollback()
             raise
 
-    @classmethod
-    def confirm(cls, db, user, client_id, case_data, confirmation: TemplateFieldConfirmation):
-        """Persist a reviewed configuration bound to the verified source digest."""
-        selected = case_data.template
-        if (selected is None or selected.template_id != confirmation.template_id
-                or selected.version_id != confirmation.version_id):
-            raise HTTPException(422, "Template confirmation does not match the selected version.")
-        return cls._confirm_version(db, user, confirmation,
-                                    lambda lock=False: cls._load(db, user, client_id, case_data, lock=lock))
-
-    @classmethod
-    def confirm_supporting(cls, db, user, case_id, confirmation: TemplateFieldConfirmation):
-        return cls._confirm_version(db, user, confirmation,
-                                    lambda lock=False: cls._load_supporting(
-                                        db, user, case_id, confirmation.template_id,
-                                        confirmation.version_id, lock=lock))
-
-    @classmethod
-    def _confirm_version(cls, db, user, confirmation, load):
-        template, version = load()
-        if template.id != confirmation.template_id or version.id != confirmation.version_id:
-            db.rollback()
-            raise HTTPException(409, "Template version changed. Review the current version again.")
-        snapshot = cls._snapshot(version)
-        source = snapshot[2] if snapshot[3] == "formatted" else snapshot[1]
-        if not source or hashlib.sha256(source.encode("utf-8")).hexdigest() != confirmation.source_hash:
-            db.rollback()
-            raise HTTPException(409, "Template source changed. Review the current version again.")
-        db.rollback()
-        with cls._analysis_lock(db, confirmation.version_id):
-            template, version = load(lock=True)
-            if cls._snapshot(version) != snapshot:
-                db.rollback()
-                raise HTTPException(409, "Template source changed. Review the current version again.")
-            if template.template_scope != "custom" or version.activated_at is None:
-                db.rollback()
-                raise HTTPException(409, "This template version cannot be configured.")
-            schema = confirmation.field_schema.model_dump(mode="json")
-            try:
-                if confirmation.confirm_no_fields:
-                    validate_placeholders(source, schema)
-                    result = {"content_html": source, "field_schema": schema}
-                else:
-                    result = compile_analysis(source, {
-                        "field_schema": schema,
-                        "insertions": [item.model_dump(mode="json") for item in confirmation.insertions],
-                    })
-            except (ValueError, TypeError) as exc:
-                db.rollback()
-                raise HTTPException(422, "Field configuration or insertion location is invalid.") from exc
-            if cls._cached(version, confirmation.source_hash):
-                if (version.field_schema != result["field_schema"]
-                        or version.content_html != result["content_html"]):
-                    db.rollback()
-                    raise HTTPException(409, "Completed template field configuration is immutable.")
-                db.rollback()
-                return {"template_id": template.id, "version_id": version.id,
-                        "status": "completed", "idempotent": True}
-            TemplateContentStorage.reopen_for_write(db, template, version)
-            version.content_html = result["content_html"]
-            version.field_schema = result["field_schema"]
-            version.analysis_content_hash = confirmation.source_hash
-            version.analyzed_at = utc_now()
-            version.analysis_status = "completed"
-            db.commit()
-        enqueue(db, LegalTemplateVersion, confirmation.version_id)
-        return {"template_id": confirmation.template_id, "version_id": confirmation.version_id,
-                "status": "completed", "idempotent": False}
