@@ -157,9 +157,9 @@ def analyze_template(html: str, language: str, *, single_attempt: bool = False):
         (GEMINI_MODEL, fallback_timeout),
     )
     if single_attempt:
-        # Case preparation is user initiated and optional: keep recovery local
-        # instead of waiting through sequential model retries.
-        attempts = ((GEMINI_MODEL, fallback_timeout),)
+        fallback_timeout = httpx.Timeout(connect=10.0, read=min(30.0, settings.document_ai_timeout_seconds, max(1.0, settings.document_ai_fallback_timeout_seconds)), write=15.0, pool=10.0)
+        # Case preparation uses a bounded AI-only fallback sequence.
+        attempts = (("gemini-3.5-flash-lite", fallback_timeout), ("gemini-3.6-flash", fallback_timeout))
     last_status = 502
     for index, (model, request_timeout) in enumerate(attempts):
         started_at = time.monotonic()
