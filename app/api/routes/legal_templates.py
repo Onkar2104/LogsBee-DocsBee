@@ -3,6 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
+from sqlalchemy import select, func, union_all, literal, cast, String
 
 from app.api.dependencies.current_user import get_current_user
 from app.db.session import get_db
@@ -98,6 +99,35 @@ def default_template(legal_category: str, case_type: str, language_code: str = "
 def create_template(data: TemplateCreate, db: Session = Depends(get_db),
                     user: LogsbeeUserContext = Depends(get_current_user)):
     return write(db, Management.create_custom, user, data)
+
+
+
+@router.get("/trash")
+def list_template_trash(page: int = Query(1, ge=1, le=100000),
+                        page_size: int = Query(10, ge=1, le=100),
+                        db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
+    account_id, _ = Repository.require_admin(user)
+    parent = LegalTemplate
+    version = LegalTemplateVersion
+    scope = (parent.account_id == account_id, parent.template_scope == "custom")
+    templates = select(parent.id.label("id"), parent.id.label("template_id"),
+                       parent.name.label("name"), literal("template").label("kind"),
+                       cast(literal(None), String).label("version_number"),
+                       cast(literal(None), String).label("language_code"),
+                       parent.deleted_at.label("deleted_at")).where(
+                           *scope, parent.deleted_at.is_not(None))
+    versions = select(version.id, parent.id, parent.name, literal("version"),
+                      cast(version.version_number, String), version.language_code,
+                      version.deleted_at).join(parent, parent.id == version.template_id).where(
+                          *scope, parent.deleted_at.is_(None), version.deleted_at.is_not(None))
+    rows = union_all(templates, versions).subquery()
+    total = db.scalar(select(func.count()).select_from(rows))
+    items = db.execute(select(rows).order_by(rows.c.deleted_at.desc(), rows.c.id.desc())
+                       .offset((page - 1) * page_size).limit(page_size)).mappings().all()
+    pages = (total + page_size - 1) // page_size
+    return {"items": [dict(item) for item in items], "pagination": {
+        "page": page, "page_size": page_size, "total_records": total,
+        "total_pages": pages, "has_next": page < pages, "has_previous": page > 1}}
 
 
 @router.get("/{template_id}", response_model=TemplateResponse)
