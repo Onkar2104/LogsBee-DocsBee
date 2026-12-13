@@ -1,12 +1,12 @@
 """Durable template Drive cleanup queue.
 
-Revision ID: 0044_template_drive_cleanup_queue
+Revision ID: 0044_template_drive_queue
 Revises: 0043_template_trash
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0044_template_drive_cleanup_queue"
+revision = "0044_template_drive_queue"
 down_revision = "0043_template_trash"
 branch_labels = None
 depends_on = None
