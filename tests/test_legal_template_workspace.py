@@ -79,7 +79,6 @@ def test_analysis_failure_preserves_draft(monkeypatch):
     version = draft()
     db = Mock()
     monkeypatch.setattr(WorkspaceAnalysis, "_load", Mock(return_value=version))
-    monkeypatch.setattr(analysis, "require_ai_processing_enabled", Mock())
     def fail(*args):
         db.commit.assert_called_once()
         raise HTTPException(503)
@@ -93,25 +92,10 @@ def test_analysis_failure_preserves_draft(monkeypatch):
     activate.assert_not_called()
 
 
-def test_analysis_consent_disabled_preserves_saved_draft_without_provider_call(monkeypatch, isolate_drive_backup):
-    version = draft()
-    db = Mock()
-    monkeypatch.setattr(WorkspaceAnalysis, "_load", Mock(return_value=version))
-    monkeypatch.setattr(analysis, "require_ai_processing_enabled", Mock(side_effect=HTTPException(403)))
-    provider = Mock()
-    monkeypatch.setattr(analysis, "analyze_template", provider)
-    result = WorkspaceAnalysis.analyze_saved(db, object(), uuid4(), version.id)
-    assert result["analysis_status"] == "failed"
-    assert result["activated"] is False
-    assert version.original_content_html == SOURCE
-    provider.assert_not_called()
-
-
 def test_analysis_success_activates(monkeypatch, isolate_drive_backup):
     version = draft()
     db = Mock()
     monkeypatch.setattr(WorkspaceAnalysis, "_load", Mock(return_value=version))
-    monkeypatch.setattr(analysis, "require_ai_processing_enabled", Mock())
     monkeypatch.setattr(analysis, "analyze_template", Mock(return_value={
         "analysis_content_hash": DIGEST, "content_html": SOURCE,
         "field_schema": {"schema_version": 1, "fields": []}}))
@@ -129,7 +113,6 @@ def test_stale_analysis_rejected(monkeypatch):
     version = draft()
     changed = draft(original_content_html="<p>Changed</p>")
     monkeypatch.setattr(WorkspaceAnalysis, "_load", Mock(side_effect=[version, changed]))
-    monkeypatch.setattr(analysis, "require_ai_processing_enabled", Mock())
     monkeypatch.setattr(analysis, "analyze_template", Mock(side_effect=HTTPException(503)))
     db = Mock()
     with pytest.raises(HTTPException) as exc:
@@ -285,7 +268,6 @@ def test_workspace_save_and_analysis_only_adds_template_version(monkeypatch, var
 
     template = SimpleNamespace(id=uuid4(), status="draft", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
-    monkeypatch.setattr(analysis, "require_ai_processing_enabled", Mock())
     db = Mock()
     formatted = "<h1>Name:</h1>"
     selected = formatted if variant == "formatted" else SOURCE
