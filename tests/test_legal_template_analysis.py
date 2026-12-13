@@ -72,8 +72,9 @@ def test_invalid_insertions(change):
 def test_duplicate_location():
     data = plan("Name:")
     data["insertions"].append(dict(data["insertions"][0]))
-    with pytest.raises(ValueError):
-        compile_analysis("<p>Name:</p>", data)
+    result = compile_analysis("<p>Name:</p>", data, include_insertions=True)
+    assert len(result["insertions"]) == 1
+    assert result["content_html"].count("{{client.full_name}}") == 1
 
 
 @pytest.mark.parametrize("data", [
@@ -295,3 +296,30 @@ def test_ai_failure_diagnostics_do_not_expose_source(monkeypatch, caplog, invali
     assert "Confidential label" not in caplog.text
     assert "private-invalid-json" not in caplog.text
     assert "secret-test-key" not in caplog.text
+
+
+def test_conflicting_positions_repaired_by_ai(monkeypatch):
+    monkeypatch.setattr(analysis, "settings", SimpleNamespace(
+        gemini_api_key="test", document_ai_timeout_seconds=90,
+        document_ai_fallback_timeout_seconds=25))
+    bad = plan("Name:")
+    bad["field_schema"]["fields"].append({
+        "key": "details.other_name", "label": "Other name", "field_type": "text"})
+    bad["insertions"].append({"node": 0, "offset": 5, "key": "details.other_name"})
+    good = json.loads(json.dumps(bad))
+    good["insertions"][1].update(node=1, offset=11)
+    with pytest.raises(ValueError, match="Overlapping insertion locations"):
+        compile_analysis("<p>Name:</p><p>Other name:</p>", bad)
+    calls = []
+    def post(url, **kwargs):
+        calls.append((url, kwargs["json"]))
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "candidates": [{"content": {"parts": [{"text": json.dumps(
+                bad if len(calls) == 1 else good)}]}}]})
+    monkeypatch.setattr(analysis.httpx, "post", post)
+    result = analysis.analyze_template("<p>Name:</p><p>Other name:</p>", "en", single_attempt=True)
+    assert len(calls) == 2
+    assert calls[0][0] == calls[1][0]
+    assert "Correct the previous JSON plan" in calls[1][1]["contents"][-1]["parts"][0]["text"]
+    assert "{{client.full_name}}" in result["content_html"]
+    assert "{{details.other_name}}" in result["content_html"]
