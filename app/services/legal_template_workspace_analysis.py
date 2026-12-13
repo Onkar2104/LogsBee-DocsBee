@@ -4,7 +4,8 @@ import hashlib
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.models.client import utc_now
+from app.models.client import utc_now, ClientCase
+from app.models.document import Document
 from app.models.legal_template import LegalTemplate, LegalTemplateVersion
 from app.repositories.legal_template_repository import LegalTemplateRepository as Repository
 from app.services.legal_template_analysis import analyze_template
@@ -29,9 +30,15 @@ class WorkspaceAnalysis:
         if (template.template_scope != "custom" or template.status == "archived"
                 or version.content_expired_at is not None):
             raise HTTPException(409, "Template workspace draft is not editable.")
-        if (version.activated_at is not None or version.published_at is not None
-                or version.review_status != "draft" or version.original_content_html is None):
+        if version.published_at is not None or version.review_status != "draft":
             raise HTTPException(409, "Create or open an editable template draft first.")
+        if version.activated_at is not None:
+            referenced_case = db.scalar(select(ClientCase.id).where(
+                ClientCase.primary_template_version_id == version.id).limit(1))
+            referenced_document = db.scalar(select(Document.id).where(
+                Document.template_version_id == version.id).limit(1))
+            if referenced_case is not None or referenced_document is not None:
+                raise HTTPException(409, "This version is used by existing cases or documents. Create Version to preserve their content.")
         return template, version
 
     @staticmethod
