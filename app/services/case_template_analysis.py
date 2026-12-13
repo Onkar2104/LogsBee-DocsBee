@@ -14,7 +14,6 @@ from app.services.case_template_selection import CaseTemplateSelectionService
 from app.services.legal_case_template_catalog import resolve_case_template
 from app.services.local_template_field_analysis import detect_template_fields
 from app.services.legal_template_analysis import analyze_template
-from app.services.ai_processing_policy import require_ai_processing_enabled
 from app.services.legal_template_placeholders import extract_placeholders, validate_placeholders
 from app.services.template_content_storage import TemplateContentStorage
 from app.services.immediate_content_backup import enqueue
@@ -181,7 +180,6 @@ class CaseTemplateAnalysis:
                         source, language, template.legal_category, template.case_type)
                     if method == "ai":
                         try:
-                            require_ai_processing_enabled(db, user)
                             ai_result = analyze_template(source, language, single_attempt=True)
                             source_parser = parse_source(source)
                             fields = {field["key"]: field for field in ai_result["field_schema"]["fields"]}
