@@ -1,6 +1,6 @@
 """Account-scoped template queries. Global review is deliberately not exposed."""
 from fastapi import HTTPException
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from app.models.legal_template import LegalTemplate, LegalTemplateVersion
 from app.services.client_service import ClientService
@@ -62,9 +62,11 @@ class LegalTemplateRepository:
         return select(LegalTemplate).where(predicate, LegalTemplate.deleted_at.is_(None))
 
     @classmethod
-    def get_visible(cls, db, user, template_id, *, include_managed=False):
-        row = db.scalar(cls.visible_query(user, include_managed=include_managed).where(
-            LegalTemplate.id == template_id))
+    def get_visible(cls, db, user, template_id, *, include_managed=False, lock=False):
+        query = cls.visible_query(user, include_managed=include_managed).where(LegalTemplate.id == template_id)
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        row = db.scalar(query)
         if row is None:
             raise HTTPException(404, "Template not found.")
         return row
@@ -101,10 +103,21 @@ class LegalTemplateRepository:
         return query
 
     @classmethod
-    def get_version(cls, db, user, template_id, version_id, *, include_managed=False):
-        row = db.scalar(cls.version_query(db, user, template_id,
-                        include_managed=include_managed).where(
-                            LegalTemplateVersion.id == version_id))
+    def get_version(cls, db, user, template_id, version_id, *, include_managed=False, lock=False):
+        query = cls.version_query(db, user, template_id, include_managed=include_managed).where(
+            LegalTemplateVersion.id == version_id)
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        row = db.scalar(query)
         if row is None:
             raise HTTPException(404, "Template version not found.")
         return row
+
+    @staticmethod
+    def next_version_number(db, template, language):
+        """Allocate under the parent lock, including permanently removed versions."""
+        latest = db.scalar(select(func.max(LegalTemplateVersion.version_number)).where(
+            LegalTemplateVersion.template_id == template.id,
+            LegalTemplateVersion.language_code == language))
+        removed = (getattr(template, "deleted_version_numbers", None) or {}).get(language, 0)
+        return max(latest or 0, removed) + 1

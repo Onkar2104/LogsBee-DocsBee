@@ -31,8 +31,9 @@ def test_case_and_document_references_block_purge():
         "document_reference", "case_reference"]
 
 
-def test_external_content_blocks_purge():
+def test_incomplete_drive_metadata_blocks_purge():
     db = Mock()
     db.scalar.side_effect = [None, None]
-    assert TemplateTrashCleanup.blockers(db, [
-        version(canonical_drive_file_id="shared-file")]) == ["external_content"]
+    assert TemplateTrashCleanup.deletion_blockers(db, [
+        version(canonical_drive_file_id="shared-file", storage_owner_user_id=None)]) == [
+            "incomplete_storage_metadata"]

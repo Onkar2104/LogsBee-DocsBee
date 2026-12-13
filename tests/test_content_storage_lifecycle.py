@@ -189,7 +189,8 @@ def test_stage_reuses_matching_verified_template_drive_reference(monkeypatch):
         canonical_content_sha256=hashlib.sha256(raw).hexdigest(), **fields)
     parent = SimpleNamespace(template_scope="custom", created_by=owner)
     db = MagicMock()
-    db.get.side_effect = [row, parent]
+    db.get.return_value = row
+    db.scalar.side_effect = [parent, row]
     upload = MagicMock()
     monkeypatch.setattr(worker.DriveContentStorage, "upload", upload)
 
@@ -197,6 +198,7 @@ def test_stage_reuses_matching_verified_template_drive_reference(monkeypatch):
                         ("content_html", "original_content_html", "formatted_content_html"))
     upload.assert_not_called()
     db.commit.assert_not_called()
+    db.rollback.assert_called_once()
 
 
 def test_retention_requires_explicit_switches(monkeypatch):

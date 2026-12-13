@@ -2,6 +2,7 @@ from uuid import UUID
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func, union_all, literal, cast, String
 
@@ -28,6 +29,7 @@ from app.services.legal_template_workspace_analysis import WorkspaceAnalysis
 from app.services.legal_template_workspace import LegalTemplateWorkspace
 from app.services.legal_template_formatting import format_template_content
 from app.services.template_content_storage import TemplateContentStorage
+from app.services.template_trash_cleanup import TemplateTrashCleanup
 from app.models.legal_template import LegalTemplate, LegalTemplateVersion
 
 router = APIRouter(prefix="/templates", tags=["Legal Templates"])
@@ -125,7 +127,12 @@ def list_template_trash(page: int = Query(1, ge=1, le=100000),
     items = db.execute(select(rows).order_by(rows.c.deleted_at.desc(), rows.c.id.desc())
                        .offset((page - 1) * page_size).limit(page_size)).mappings().all()
     pages = (total + page_size - 1) // page_size
-    return {"items": [dict(item) for item in items], "pagination": {
+    result = [
+        dict(item) | TemplateTrashCleanup.trash_details(
+            db, item["template_id"], item["id"] if item["kind"] == "version" else None)
+        for item in items
+    ]
+    return {"items": result, "pagination": {
         "page": page, "page_size": page_size, "total_records": total,
         "total_pages": pages, "has_next": page < pages, "has_previous": page > 1}}
 
@@ -267,47 +274,33 @@ def restore_template_version(template_id: UUID, version_id: UUID,
     return Response(status_code=204)
 
 
-@router.post("/{template_id}/restore", status_code=204)
-def restore_template(template_id: UUID, db: Session = Depends(get_db),
-                     user: LogsbeeUserContext = Depends(get_current_user)):
-    write(db, Management.restore_custom, user, template_id)
+DELETION_BLOCKERS = {
+    "document_reference": "An existing document uses this template version.",
+    "case_reference": "An existing case uses this template version.",
+    "repository_content": "This item contains protected repository content.",
+    "shared_file_reference": "Another DocsBee record uses this Google Drive file.",
+    "incomplete_storage_metadata": "DocsBee could not verify this item's Google Drive storage metadata.",
+}
+
+
+def permanent_deletion_response(db, user, template_id, version_id=None):
+    outcome, reasons = write(db, TemplateTrashCleanup.purge, user, template_id, version_id, dry_run=False)
+    if outcome == "retained":
+        raise HTTPException(409, " ".join(DELETION_BLOCKERS[reason] for reason in reasons))
+    if outcome == "queued":
+        return JSONResponse(status_code=202, content={"status": "queued"})
     return Response(status_code=204)
 
 
-@router.delete("/{template_id}/versions/{version_id}", status_code=204)
-def delete_template_version(template_id: UUID, version_id: UUID,
-                            db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
-    write(db, Management.set_version_deleted, user, template_id, version_id, deleted=True)
-    return Response(status_code=204)
-
-
-@router.post("/{template_id}/versions/{version_id}/restore", status_code=204)
-def restore_template_version(template_id: UUID, version_id: UUID,
-                             db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
-    write(db, Management.set_version_deleted, user, template_id, version_id, deleted=False)
-    return Response(status_code=204)
-
-
-@router.delete("/{template_id}/permanent", status_code=204)
+@router.delete("/{template_id}/permanent", status_code=204, responses={202: {"description": "Drive cleanup queued"}})
 def permanently_delete_template(template_id: UUID, db: Session = Depends(get_db),
                                 user: LogsbeeUserContext = Depends(get_current_user)):
-    from app.services.template_trash_cleanup import TemplateTrashCleanup
-    def operation(session):
-        result = TemplateTrashCleanup.purge(session, user, template_id, dry_run=False)
-        if not result["eligible"]:
-            raise HTTPException(409, "Template retained: " + ", ".join(result["blockers"]))
-    write(db, operation)
-    return Response(status_code=204)
+    return permanent_deletion_response(db, user, template_id)
 
 
-@router.delete("/{template_id}/versions/{version_id}/permanent", status_code=204)
+@router.delete("/{template_id}/versions/{version_id}/permanent", status_code=204,
+               responses={202: {"description": "Drive cleanup queued"}})
 def permanently_delete_template_version(template_id: UUID, version_id: UUID,
                                         db: Session = Depends(get_db),
                                         user: LogsbeeUserContext = Depends(get_current_user)):
-    from app.services.template_trash_cleanup import TemplateTrashCleanup
-    def operation(session):
-        result = TemplateTrashCleanup.purge(session, user, template_id, version_id, dry_run=False)
-        if not result["eligible"]:
-            raise HTTPException(409, "Template version retained: " + ", ".join(result["blockers"]))
-    write(db, operation)
-    return Response(status_code=204)
+    return permanent_deletion_response(db, user, template_id, version_id)

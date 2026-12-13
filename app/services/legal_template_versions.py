@@ -62,11 +62,8 @@ class LegalTemplateVersions:
         # Serialize version allocation using the parent template lock.
         template = cls._active_managed(db, user, template_id)
         language, schema = cls._validated(data)
-        latest = db.scalar(select(func.max(LegalTemplateVersion.version_number)).where(
-            LegalTemplateVersion.template_id == template.id,
-            LegalTemplateVersion.language_code == language))
         version = LegalTemplateVersion(
-            id=uuid4(), template_id=template.id, version_number=(latest or 0) + 1,
+            id=uuid4(), template_id=template.id, version_number=Repository.next_version_number(db, template, language),
             language_code=language, content_html=data.content_html,
             field_schema=schema, review_status="draft", storage_owner_user_id=template.created_by)
         db.add(version)

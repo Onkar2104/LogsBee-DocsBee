@@ -63,13 +63,15 @@ class LegalTemplateTranslation:
         language = normalize_language(data.language_code)
         template = db.scalar(select(LegalTemplate).where(
             LegalTemplate.id == template_id, LegalTemplate.template_scope == "system",
-            LegalTemplate.account_id.is_(None), LegalTemplate.status == "published"
+            LegalTemplate.account_id.is_(None), LegalTemplate.status == "published",
+            LegalTemplate.deleted_at.is_(None),
         ).with_for_update().execution_options(populate_existing=True))
         if template is None:
             raise HTTPException(404, "Published system template not found.")
         source = db.scalar(select(LegalTemplateVersion).where(
             LegalTemplateVersion.template_id == template.id,
             LegalTemplateVersion.id == data.source_version_id,
+            LegalTemplateVersion.deleted_at.is_(None), LegalTemplateVersion.content_expired_at.is_(None),
             Repository.approved_version_predicate()))
         if source is None:
             raise HTTPException(404, "Approved source version not found.")

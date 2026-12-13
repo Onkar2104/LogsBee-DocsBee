@@ -67,10 +67,10 @@ def test_create_custom_draft():
 
 
 def test_approved_version_immutable(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="published")
+    template = SimpleNamespace(id=uuid4(), status="published", deleted_at=None)
     monkeypatch.setattr(LegalTemplateRepository, "get_managed", Mock(return_value=template))
     db = Mock()
-    db.scalar.return_value = SimpleNamespace(review_status="approved", content_expired_at=None)
+    db.scalar.return_value = SimpleNamespace(review_status="approved", content_expired_at=None, deleted_at=None)
     with pytest.raises(HTTPException) as exc:
         LegalTemplateVersions.update_draft(db, user(True), template.id, uuid4(), version_data())
     assert exc.value.status_code == 409

@@ -66,7 +66,7 @@ def test_permission_failure(monkeypatch, status):
 
 
 def test_archived_template(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="archived")))
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="archived", deleted_at=None)))
     formatter = Mock()
     monkeypatch.setattr(routes, "format_template_content", formatter)
     with pytest.raises(HTTPException) as exc:
@@ -76,7 +76,7 @@ def test_archived_template(monkeypatch):
 
 
 def test_format_route_does_not_persist(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft")))
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft", deleted_at=None)))
     db, user = Mock(), Mock()
     def format_content(html, method, **_kwargs):
 
@@ -92,7 +92,7 @@ def test_format_route_does_not_persist(monkeypatch):
 
 
 def test_format_route_rejects_deterministic_fallback(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft")))
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft", deleted_at=None)))
     formatter = Mock(return_value=("<p>Name:</p>", True))
     monkeypatch.setattr(routes, "format_template_content", formatter)
     db, user = Mock(), Mock()
@@ -118,7 +118,7 @@ def test_non_ai_format_is_rejected(monkeypatch):
 
 
 def test_ai_format_runs_without_organization_preference(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft")))
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft", deleted_at=None)))
     formatted = "<h1>Name:</h1>"
     formatter = Mock(return_value=(formatted, False))
     monkeypatch.setattr(routes, "format_template_content", formatter)

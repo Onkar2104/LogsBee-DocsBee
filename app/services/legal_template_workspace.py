@@ -3,7 +3,7 @@ import hashlib
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.models.legal_template import LegalTemplateVersion
 from app.repositories.legal_template_repository import LegalTemplateRepository as Repository
@@ -71,12 +71,9 @@ class LegalTemplateWorkspace:
             if version.language_code != language:
                 raise HTTPException(422, "Create a new version for a different language.")
         else:
-            latest = db.scalar(select(func.max(LegalTemplateVersion.version_number)).where(
-                LegalTemplateVersion.template_id == template.id,
-                LegalTemplateVersion.language_code == language))
             version = LegalTemplateVersion(
                 id=uuid4(), template_id=template.id, language_code=language,
-                version_number=(latest or 0) + 1, review_status="draft",
+                version_number=Repository.next_version_number(db, template, language), review_status="draft",
                 storage_owner_user_id=template.created_by)
             db.add(version)
 

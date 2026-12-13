@@ -26,7 +26,7 @@ def draft(**changes):
                   content_html=SOURCE, field_schema={"schema_version": 1, "fields": []},
                   analysis_status="pending", analysis_content_hash=None, analyzed_at=None,
                   activated_at=None, published_at=None, review_status="draft",
-                  reviewed_by=None, reviewed_at=None)
+                  reviewed_by=None, reviewed_at=None, deleted_at=None)
     values.update(changes)
     return SimpleNamespace(**values)
 
@@ -40,7 +40,7 @@ def isolate_drive_backup(monkeypatch):
 
 
 def test_workspace_new_draft(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="draft", template_scope="custom", created_by=uuid4())
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="draft", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     db = Mock()
     db.scalar.return_value = 2
@@ -55,7 +55,7 @@ def test_workspace_new_draft(monkeypatch):
 
 
 def test_workspace_active_immutable(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="published", template_scope="custom", created_by=uuid4())
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="published", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     db = Mock()
     db.scalar.return_value = draft(activated_at=object())
@@ -122,7 +122,7 @@ def test_stale_analysis_rejected(monkeypatch):
 
 
 def test_activation_without_review(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="draft", template_scope="custom", created_by=uuid4())
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="draft", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     version = draft(analysis_status="completed", analysis_content_hash=DIGEST,
                     analyzed_at=object())
@@ -132,8 +132,8 @@ def test_activation_without_review(monkeypatch):
     assert version.activated_at is not None
     assert version.review_status == "draft"
     assert template.status == "published"
-    assert Repository.is_usable_version(SimpleNamespace(template_scope="custom"), version)
-    assert not Repository.is_usable_version(SimpleNamespace(template_scope="system"), version)
+    assert Repository.is_usable_version(SimpleNamespace(template_scope="custom", deleted_at=None), version)
+    assert not Repository.is_usable_version(SimpleNamespace(template_scope="system", deleted_at=None), version)
 
 
 def test_workspace_schema_rejects_extra_fields():
@@ -151,7 +151,7 @@ def test_workspace_save_requires_explicit_no_field_acknowledgement():
 
 
 def test_revision_copies_source_without_mutating_active_version(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="published", template_scope="custom", created_by=uuid4())
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="published", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     source = draft(activated_at=object(), analysis_status="completed",
                    analysis_content_hash=DIGEST, analyzed_at=object(),
@@ -172,14 +172,14 @@ def test_revision_copies_source_without_mutating_active_version(monkeypatch):
     assert revision.analysis_content_hash == hashlib.sha256(b"<h1>Name:</h1>").hexdigest()
     assert vars(source) == before
     assert template.status == "published"
-    assert Repository.is_usable_version(SimpleNamespace(template_scope="custom"), source)
-    assert not Repository.is_usable_version(SimpleNamespace(template_scope="custom"), revision)
+    assert Repository.is_usable_version(SimpleNamespace(template_scope="custom", deleted_at=None), source)
+    assert not Repository.is_usable_version(SimpleNamespace(template_scope="custom", deleted_at=None), revision)
     db.commit.assert_not_called()
 
 
 def test_revision_reuses_source_drive_reference_for_unchanged_content(monkeypatch):
     owner = uuid4()
-    template = SimpleNamespace(id=uuid4(), status="published", template_scope="custom", created_by=owner)
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="published", template_scope="custom", created_by=owner)
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     source = draft(activated_at=object(), storage_owner_user_id=owner,
                    canonical_drive_file_id="verified-drive-file", canonical_content_sha256="verified-digest")
@@ -195,7 +195,7 @@ def test_revision_reuses_source_drive_reference_for_unchanged_content(monkeypatc
 
 def test_revision_does_not_reuse_drive_reference_owned_by_another_user(monkeypatch):
     template_owner, source_owner = uuid4(), uuid4()
-    template = SimpleNamespace(id=uuid4(), status="published", template_scope="custom", created_by=template_owner)
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="published", template_scope="custom", created_by=template_owner)
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     source = draft(activated_at=object(), storage_owner_user_id=source_owner,
                    canonical_drive_file_id="other-owner-file", canonical_content_sha256="verified-digest")
@@ -225,7 +225,7 @@ def test_revision_access_denied(monkeypatch, status):
     (draft(activated_at=object(), original_content_html=None), 409),
 ])
 def test_revision_invalid_source(monkeypatch, source, status):
-    template = SimpleNamespace(id=uuid4(), status="published", template_scope="custom", created_by=uuid4())
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="published", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     db = Mock()
     db.scalar.return_value = source
@@ -236,7 +236,7 @@ def test_revision_invalid_source(monkeypatch, source, status):
 
 
 def test_revision_archived_template_rejected(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="archived")
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="archived")
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     db = Mock()
     with pytest.raises(HTTPException) as exc:
@@ -247,7 +247,7 @@ def test_revision_archived_template_rejected(monkeypatch):
 
 
 def test_revision_duplicate_draft_rejected_without_overwriting(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="published", template_scope="custom", created_by=uuid4())
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="published", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     source = draft(activated_at=object())
     existing = draft(original_content_html="<p>Edited draft</p>")
@@ -266,7 +266,7 @@ def test_revision_duplicate_draft_rejected_without_overwriting(monkeypatch):
 def test_workspace_save_and_analysis_only_adds_template_version(monkeypatch, variant):
     from app.models.legal_template import LegalTemplateVersion
 
-    template = SimpleNamespace(id=uuid4(), status="draft", template_scope="custom", created_by=uuid4())
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="draft", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     db = Mock()
     formatted = "<h1>Name:</h1>"
@@ -299,7 +299,7 @@ def test_workspace_save_and_analysis_only_adds_template_version(monkeypatch, var
 
 
 def test_workspace_save_preserves_explicitly_confirmed_field_schema(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="draft", template_scope="custom", created_by=uuid4())
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="draft", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     db = Mock()
     db.scalar.return_value = None
@@ -321,7 +321,7 @@ def test_workspace_save_preserves_explicitly_confirmed_field_schema(monkeypatch)
 
 @pytest.mark.parametrize("variant", ["original", "formatted"])
 def test_save_and_activate_never_calls_ai(monkeypatch, variant):
-    template = SimpleNamespace(id=uuid4(), status="draft", template_scope="custom", created_by=uuid4())
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="draft", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     provider = Mock(side_effect=AssertionError("AI must not run during save"))
     monkeypatch.setattr(analysis, "analyze_template", provider)
@@ -342,7 +342,7 @@ def test_save_and_activate_never_calls_ai(monkeypatch, variant):
     assert version.analyzed_at is None
     assert template.status == "published"
     assert Repository.is_usable_version(template, version)
-    assert not Repository.is_usable_version(SimpleNamespace(template_scope="system"), version)
+    assert not Repository.is_usable_version(SimpleNamespace(template_scope="system", deleted_at=None), version)
     with pytest.raises(HTTPException) as exc:
         Repository.require_analysis_ready(template, version)
     assert exc.value.status_code == 409
@@ -392,7 +392,7 @@ def test_save_and_activate_activation_failure_rolls_back(monkeypatch):
 
 
 def test_analyzed_custom_version_remains_ready():
-    template = SimpleNamespace(template_scope="custom")
+    template = SimpleNamespace(template_scope="custom", deleted_at=None)
     version = draft(activated_at=object(), analysis_status="completed",
                     analysis_content_hash=DIGEST, analyzed_at=object())
     assert Repository.is_usable_version(template, version)
@@ -400,7 +400,7 @@ def test_analyzed_custom_version_remains_ready():
 
 
 def test_save_archived_template_rejected(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="archived")
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="archived")
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     db = Mock()
     with pytest.raises(HTTPException) as exc:
@@ -412,7 +412,7 @@ def test_save_archived_template_rejected(monkeypatch):
 
 
 def test_expired_workspace_draft_cannot_be_edited(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="draft", template_scope="custom", created_by=uuid4())
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="draft", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
     db = Mock()
     db.scalar.return_value = draft(content_expired_at=datetime.now(timezone.utc))
@@ -424,6 +424,6 @@ def test_expired_workspace_draft_cannot_be_edited(monkeypatch):
 
 
 def test_expired_version_not_usable():
-    template = SimpleNamespace(template_scope="custom")
+    template = SimpleNamespace(template_scope="custom", deleted_at=None)
     version = draft(activated_at=object(), content_expired_at=datetime.now(timezone.utc))
     assert not Repository.is_usable_version(template, version)

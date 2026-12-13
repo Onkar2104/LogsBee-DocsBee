@@ -5,12 +5,13 @@ from app.models.client import utc_now
 
 from fastapi import HTTPException
 
-from app.models.legal_template import LegalTemplate, LegalTemplateVersion, TemplateDriveCleanupJob
+from app.models.legal_template import LegalTemplate, LegalTemplateVersion
 from app.repositories.legal_template_repository import LegalTemplateRepository as Repository
 from app.schemas.legal_template import TemplateCreate, TemplateUpdate
 from app.services.legal_case_template_catalog import resolve_case_template
 from app.services.legal_supporting_template_drafts import SUPPORTING_TYPES
 from app.services.legal_template_placeholders import validate_placeholders
+from app.services.template_drive_cleanup_queue import cancel_unused, jobs_for
 
 
 class LegalTemplateManagement:
@@ -66,6 +67,7 @@ class LegalTemplateManagement:
         """Idempotent soft deletion; retain versions and document references."""
         template = Repository.get_managed(db, user, template_id, lock=True)
         if template.deleted_at is None:
+            cancel_unused(db, jobs_for(db, template.id))
             _, actor_id = Repository.require_admin(user)
             template.deleted_at = utc_now()
             template.deleted_by = actor_id
@@ -76,7 +78,14 @@ class LegalTemplateManagement:
     @classmethod
     def restore_custom(cls, db, user, template_id):
         template = Repository.get_managed(db, user, template_id, lock=True)
-        cls.require_no_cleanup(db, template.id)
+        if template.deleted_at is None:
+            return
+        expiration_dates = list(db.scalars(select(LegalTemplateVersion.content_expired_at).where(
+            LegalTemplateVersion.template_id == template.id
+        ).with_for_update()))
+        if expiration_dates and all(date is not None for date in expiration_dates):
+            raise HTTPException(410, "Template content has expired.")
+        cancel_unused(db, jobs_for(db, template.id))
         template.deleted_at = None
         template.deleted_by = None
         db.flush()
@@ -96,18 +105,10 @@ class LegalTemplateManagement:
             _, actor_id = Repository.require_admin(user)
             version.deleted_at = utc_now()
             version.deleted_by = actor_id
-        elif not deleted:
-            cls.require_no_cleanup(db, template.id, version.id)
+        elif not deleted and version.deleted_at is not None:
+            if version.content_expired_at is not None:
+                raise HTTPException(410, "Template version content has expired.")
+            cancel_unused(db, jobs_for(db, template.id, version.id))
             version.deleted_at = None
             version.deleted_by = None
         db.flush()
-
-
-    @staticmethod
-    def require_no_cleanup(db, template_id, version_id=None):
-        query = select(TemplateDriveCleanupJob.id).where(
-            TemplateDriveCleanupJob.template_id == template_id)
-        if version_id is not None:
-            query = query.where(TemplateDriveCleanupJob.version_id == version_id)
-        if db.scalar(query.limit(1)) is not None:
-            raise HTTPException(409, "Permanent cleanup has been requested; restoration is unavailable.")
