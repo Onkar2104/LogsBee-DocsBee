@@ -25,9 +25,9 @@ class WorkspaceAnalysis:
             LegalTemplateVersion.template_id == template.id,
             LegalTemplateVersion.id == version_id,
         ))
-        if version is None:
+        if version is None or version.deleted_at is not None:
             raise HTTPException(404, "Template version not found.")
-        if (template.template_scope != "custom" or template.status == "archived"
+        if (template.template_scope != "custom" or template.deleted_at is not None or template.status == "archived"
                 or version.content_expired_at is not None):
             raise HTTPException(409, "Template workspace draft is not editable.")
         if version.published_at is not None or version.review_status != "draft":
@@ -48,11 +48,11 @@ class WorkspaceAnalysis:
             LegalTemplateVersion.template_id == template.id,
             LegalTemplateVersion.id == version_id,
         ).with_for_update().execution_options(populate_existing=True))
-        if version is None:
+        if version is None or version.deleted_at is not None:
             raise HTTPException(404, "Template version not found.")
         if version.content_expired_at is not None:
             raise HTTPException(410, "Template content has expired.")
-        if (template.status == "archived" or (version.activated_at is not None and not allow_activated)
+        if (template.deleted_at is not None or template.status == "archived" or (version.activated_at is not None and not allow_activated)
                 or version.published_at is not None or version.review_status != "draft"
                 or version.original_content_html is None):
             raise HTTPException(409, "Template workspace draft is not editable.")
