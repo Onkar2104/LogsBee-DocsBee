@@ -197,7 +197,7 @@ def save_workspace(template_id: UUID, data: TemplateWorkspaceSave,
 def format_template(template_id: UUID, data: TemplateFormatRequest,
                     db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     template = Repository.get_managed(db, user, template_id)
-    if template.status == "archived":
+    if template.deleted_at is not None or template.status == "archived":
         raise HTTPException(409, "Archived templates cannot be formatted.")
     # Release the read transaction before the external formatting request.
     db.rollback()
