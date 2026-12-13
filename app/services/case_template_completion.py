@@ -75,7 +75,7 @@ class CaseTemplateCompletion:
             raise HTTPException(409, "Pinned template is unavailable.")
         version, template = row
         entry = resolve_case_template(case.legal_category, case.case_type)
-        if (not Repository.is_usable_version(template, version)
+        if (not Repository.is_usable_version(template, version, existing_reference=True)
                 or version.language_code != case.document_language
                 or template.template_kind != "primary"
                 or not ((template.template_scope == "system" and template.account_id is None)
