@@ -286,3 +286,28 @@ def restore_template_version(template_id: UUID, version_id: UUID,
                              db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     write(db, Management.set_version_deleted, user, template_id, version_id, deleted=False)
     return Response(status_code=204)
+
+
+@router.delete("/{template_id}/permanent", status_code=204)
+def permanently_delete_template(template_id: UUID, db: Session = Depends(get_db),
+                                user: LogsbeeUserContext = Depends(get_current_user)):
+    from app.services.template_trash_cleanup import TemplateTrashCleanup
+    def operation(session):
+        result = TemplateTrashCleanup.purge(session, user, template_id, dry_run=False)
+        if not result["eligible"]:
+            raise HTTPException(409, "Template retained: " + ", ".join(result["blockers"]))
+    write(db, operation)
+    return Response(status_code=204)
+
+
+@router.delete("/{template_id}/versions/{version_id}/permanent", status_code=204)
+def permanently_delete_template_version(template_id: UUID, version_id: UUID,
+                                        db: Session = Depends(get_db),
+                                        user: LogsbeeUserContext = Depends(get_current_user)):
+    from app.services.template_trash_cleanup import TemplateTrashCleanup
+    def operation(session):
+        result = TemplateTrashCleanup.purge(session, user, template_id, version_id, dry_run=False)
+        if not result["eligible"]:
+            raise HTTPException(409, "Template version retained: " + ", ".join(result["blockers"]))
+    write(db, operation)
+    return Response(status_code=204)
