@@ -162,3 +162,40 @@ def compile_analysis(html, raw_plan, *, include_insertions=False):
     if include_insertions:
         result["insertions"] = resolved_insertions
     return result
+
+
+class AnchorInsertion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    node: StrictInt = Field(ge=0)
+    anchor: str = Field(min_length=1, max_length=4000)
+    key: str = Field(max_length=150)
+
+
+class AnchorPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    field_schema: TemplateFieldSchema
+    insertions: list[AnchorInsertion] = Field(max_length=1000)
+
+
+def compile_anchor_analysis(html, raw_plan, *, include_insertions=False):
+    """Resolve only AI-selected exact text anchors; never infer fields locally."""
+    source = parse_source(html)
+    plan = AnchorPlan.model_validate(raw_plan)
+    insertions = []
+    for item in plan.insertions:
+        if item.node >= len(source.nodes) or not item.anchor.strip():
+            raise ValueError("Invalid anchor reference.")
+        text = source.nodes[item.node]
+        start = text.find(item.anchor)
+        if start < 0:
+            raise ValueError("Anchor not found.")
+        if text.find(item.anchor, start + 1) >= 0:
+            raise ValueError("Ambiguous anchor.")
+        offset = start + len(item.anchor)
+        if _safe_insertion_offset(text, offset) != offset:
+            raise ValueError("Anchor does not end at a safe boundary.")
+        insertions.append({"node": item.node, "offset": offset, "key": item.key})
+    return compile_analysis(html, {
+        "field_schema": plan.field_schema.model_dump(mode="json"),
+        "insertions": insertions,
+    }, include_insertions=include_insertions)
