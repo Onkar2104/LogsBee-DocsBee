@@ -5,8 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.current_user import get_current_user, get_access_token
 from app.db.session import get_db
-from app.schemas.case import CaseCreationRequest, CaseCreationResponse, CaseUpdate, CaseResponse, CaseListResponse, CaseStatus, CaseTemplateConfirmationRequest
-from app.schemas.legal_template_fields import TemplateFieldConfirmation
+from app.schemas.case import CaseCreationRequest, CaseCreationResponse, CaseUpdate, CaseResponse, CaseListResponse, CaseStatus
 from app.schemas.logsbee import LogsbeeUserContext
 from app.services.case_service import CaseService
 
@@ -43,15 +42,6 @@ def prepare_case_template(client_id: uuid.UUID, data: CaseCreationRequest,
                           db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     from app.services.case_template_analysis import CaseTemplateAnalysis
     return CaseTemplateAnalysis.prepare(db, user, client_id, data, method)
-
-
-@router.post("/clients/{client_id}/cases/template-confirm")
-def confirm_case_template_fields(client_id: uuid.UUID, data: CaseTemplateConfirmationRequest,
-                                db: Session = Depends(get_db),
-                                user: LogsbeeUserContext = Depends(get_current_user)):
-    from app.services.case_template_analysis import CaseTemplateAnalysis
-    return CaseTemplateAnalysis.confirm(db, user, client_id, data.case_data,
-                                        data.confirmation)
 
 
 @router.post("/clients/{client_id}/cases/template-preview")
@@ -260,14 +250,6 @@ def prepare_supporting_template(case_id: uuid.UUID, data: SupportingDocumentPrev
                                 db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     from app.services.case_template_analysis import CaseTemplateAnalysis
     return CaseTemplateAnalysis.prepare_supporting(db, user, case_id, data.template_id, data.version_id, method)
-
-
-@router.post("/cases/{case_id}/supporting-documents/confirm")
-def confirm_supporting_template_fields(case_id: uuid.UUID, data: TemplateFieldConfirmation,
-                                       db: Session = Depends(get_db),
-                                       user: LogsbeeUserContext = Depends(get_current_user)):
-    from app.services.case_template_analysis import CaseTemplateAnalysis
-    return CaseTemplateAnalysis.confirm_supporting(db, user, case_id, data)
 
 
 @router.post("/cases/{case_id}/supporting-documents/preview", response_model=TemplatePreviewResponse)
