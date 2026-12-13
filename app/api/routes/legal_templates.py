@@ -235,3 +235,24 @@ def restore_template_version(template_id: UUID, version_id: UUID,
                              user: LogsbeeUserContext = Depends(get_current_user)):
     write(db, Management.set_version_deleted, user, template_id, version_id, deleted=False)
     return Response(status_code=204)
+
+
+@router.post("/{template_id}/restore", status_code=204)
+def restore_template(template_id: UUID, db: Session = Depends(get_db),
+                     user: LogsbeeUserContext = Depends(get_current_user)):
+    write(db, Management.restore_custom, user, template_id)
+    return Response(status_code=204)
+
+
+@router.delete("/{template_id}/versions/{version_id}", status_code=204)
+def delete_template_version(template_id: UUID, version_id: UUID,
+                            db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
+    write(db, Management.set_version_deleted, user, template_id, version_id, deleted=True)
+    return Response(status_code=204)
+
+
+@router.post("/{template_id}/versions/{version_id}/restore", status_code=204)
+def restore_template_version(template_id: UUID, version_id: UUID,
+                             db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
+    write(db, Management.set_version_deleted, user, template_id, version_id, deleted=False)
+    return Response(status_code=204)
