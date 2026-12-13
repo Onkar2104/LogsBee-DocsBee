@@ -22,7 +22,9 @@ class LegalTemplateRepository:
                         LegalTemplateVersion.original_content_html.is_not(None))))
 
     @staticmethod
-    def is_usable_version(template, version):
+    def is_usable_version(template, version, *, existing_reference=False):
+        if not existing_reference and (template.deleted_at is not None or version.deleted_at is not None):
+            return False
         return bool(version.content_expired_at is None and (
             (version.review_status == "approved" and version.reviewed_by
              and version.reviewed_at and version.published_at)
