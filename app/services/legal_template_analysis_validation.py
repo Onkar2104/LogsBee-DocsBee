@@ -98,7 +98,8 @@ def compile_analysis(html, raw_plan, *, include_insertions=False):
     fields = normalized
     if any(f.sensitive for f in fields.values()):
         raise ValueError("Sensitive fields are not supported.")
-    locations = set()
+    locations = {}
+    seen_insertions = set()
     replacement_ranges = {}
     edits = {}
     resolved_insertions = []
@@ -106,6 +107,10 @@ def compile_analysis(html, raw_plan, *, include_insertions=False):
         item = item.model_copy(update={"key": FIELD_ALIASES.get(item.key, item.key)})
         if item.key not in fields or item.node >= len(source.nodes):
             raise ValueError("Invalid insertion reference.")
+        signature = (item.node, item.offset, item.key, item.remove_start, item.remove_end)
+        if signature in seen_insertions:
+            continue
+        seen_insertions.add(signature)
         node = source.nodes[item.node]
         if item.offset > len(node):
             raise ValueError("Invalid insertion offset.")
@@ -123,11 +128,11 @@ def compile_analysis(html, raw_plan, *, include_insertions=False):
                 raise ValueError("Overlapping blank replacement ranges.")
             ranges.append((remove_start, remove_end))
         item = item.model_copy(update={"offset": offset})
-        resolved_insertions.append(item.model_dump(mode="json"))
         location = (item.node, offset)
         if location in locations:
             raise ValueError("Overlapping insertion locations.")
-        locations.add(location)
+        locations[location] = item.key
+        resolved_insertions.append(item.model_dump(mode="json"))
         edits.setdefault(item.node, []).append(item)
     for node_index, items in edits.items():
         ranges = replacement_ranges.get(node_index, [])
