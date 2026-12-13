@@ -13,7 +13,6 @@ from app.services.legal_template_workspace import LegalTemplateWorkspace
 from app.services.legal_template_placeholders import validate_placeholders
 from app.services.template_content_storage import TemplateContentStorage
 from app.services.immediate_content_backup import enqueue
-from app.services.ai_processing_policy import require_ai_processing_enabled
 from app.schemas.legal_template_fields import TemplateFieldSchema
 
 
@@ -114,7 +113,6 @@ class WorkspaceAnalysis:
 
         result = None
         try:
-            require_ai_processing_enabled(db, user)
             result = analyze_template(source, language)
             if result["analysis_content_hash"] != digest:
                 raise ValueError("Analysis hash mismatch.")

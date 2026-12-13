@@ -10,7 +10,6 @@ from app.models.document_format_version import DocumentFormatVersion
 from app.models.user_settings import UserSettings
 from app.services.document_formatting_service import DocumentFormattingService, sanitize_editor_html
 from app.services.google_drive_service import GoogleDriveService
-from app.services.ai_processing_policy import require_ai_processing_enabled
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
@@ -139,7 +138,6 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         raise HTTPException(status_code=422, detail="Choose either AI drafting or formatting-only mode.")
     if drafting_mode and document_mode == "format":
         document_mode = "draft"
-    require_ai_processing_enabled(db, user)
 
     metadata_keys = {"formatting_mode", "jurisdiction", "legal_category", "document_type"}
     template_improvement = document.source_type == "template"

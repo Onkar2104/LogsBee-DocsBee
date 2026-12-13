@@ -30,7 +30,6 @@ from app.services.legal_template_workspace import LegalTemplateWorkspace
 from app.services.legal_template_formatting import format_template_content
 from app.services.template_content_storage import TemplateContentStorage
 from app.models.legal_template import LegalTemplate, LegalTemplateVersion
-from app.services.ai_processing_policy import require_ai_processing_enabled
 from app.services.local_template_field_analysis import detect_template_fields
 from app.services.legal_template_analysis_validation import compile_analysis
 
@@ -189,7 +188,6 @@ def languages(template_id: UUID, db: Session = Depends(get_db),
 @router.post("/{template_id}/translate", response_model=TemplateVersionResponse, status_code=201)
 def translate(template_id: UUID, data: TemplateTranslationRequest, db: Session = Depends(get_db),
               user: LogsbeeUserContext = Depends(get_current_user)):
-    require_ai_processing_enabled(db, user)
     return write(db, Translation.create_system_translation, user, template_id, data)
 
 
@@ -230,7 +228,6 @@ def format_template(template_id: UUID, data: TemplateFormatRequest,
     template = Repository.get_managed(db, user, template_id)
     if template.status == "archived":
         raise HTTPException(409, "Archived templates cannot be formatted.")
-    require_ai_processing_enabled(db, user)
     # Release the read transaction before the external formatting request.
     db.rollback()
     formatted, local_fallback = format_template_content(
