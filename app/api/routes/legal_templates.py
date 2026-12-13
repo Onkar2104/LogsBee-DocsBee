@@ -1,4 +1,3 @@
-import hashlib
 from uuid import UUID
 from typing import Literal
 
@@ -15,7 +14,6 @@ from app.schemas.legal_template import (
     TemplateVersionMetadataResponse,
     TemplateSelectionResponse, TemplatePreviewResponse,
     TemplateWorkspaceSave, TemplateWorkspaceResult, TemplateFormatRequest, TemplateFormatResponse,
-    WorkspaceFieldDetectionRequest, WorkspaceFieldConfirmationRequest,
 )
 from app.repositories.legal_template_repository import LegalTemplateRepository as Repository
 from app.services.legal_template_service import LegalTemplateService as Service
@@ -30,8 +28,6 @@ from app.services.legal_template_workspace import LegalTemplateWorkspace
 from app.services.legal_template_formatting import format_template_content
 from app.services.template_content_storage import TemplateContentStorage
 from app.models.legal_template import LegalTemplate, LegalTemplateVersion
-from app.services.local_template_field_analysis import detect_template_fields
-from app.services.legal_template_analysis_validation import compile_analysis
 
 router = APIRouter(prefix="/templates", tags=["Legal Templates"])
 
@@ -195,31 +191,6 @@ def translate(template_id: UUID, data: TemplateTranslationRequest, db: Session =
 def save_workspace(template_id: UUID, data: TemplateWorkspaceSave,
                    db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return WorkspaceAnalysis.save_and_activate(db, user, template_id, **data.model_dump())
-
-
-@router.post("/{template_id}/workspace/field-detection")
-def workspace_field_detection(template_id: UUID, data: WorkspaceFieldDetectionRequest,
-                               db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
-    template, version = WorkspaceAnalysis.get_editable_draft(db, user, template_id, data.version_id)
-    return detect_template_fields(data.source_html, data.language_code,
-                                  template.legal_category, template.case_type)
-
-
-@router.post("/{template_id}/workspace/field-confirmation")
-def workspace_field_confirmation(template_id: UUID, data: WorkspaceFieldConfirmationRequest,
-                                 db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
-    WorkspaceAnalysis.get_editable_draft(db, user, template_id, data.version_id)
-    digest = hashlib.sha256(data.source_html.encode("utf-8")).hexdigest()
-    if digest != data.source_hash:
-        raise HTTPException(409, "Template content changed. Run Local Detection again.")
-    try:
-        compiled = compile_analysis(data.source_html, {
-            "field_schema": data.field_schema.model_dump(mode="json"),
-            "insertions": [item.model_dump(mode="json") for item in data.insertions],
-        })
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(422, "Field configuration or insertion locations are invalid.") from exc
-    return {"source_hash": digest, **compiled}
 
 
 @router.post("/{template_id}/format", response_model=TemplateFormatResponse)
