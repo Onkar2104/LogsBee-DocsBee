@@ -166,7 +166,7 @@ def test_ai_bounded_attempts(monkeypatch, status, count, expected):
     assert len(calls) == count
 
 
-def test_explicit_case_ai_detection_uses_single_model_attempt(monkeypatch):
+def test_case_ai_detection_uses_two_bounded_model_attempts(monkeypatch):
     monkeypatch.setattr(analysis, "settings", SimpleNamespace(
         gemini_api_key="test", document_ai_timeout_seconds=90,
         document_ai_fallback_timeout_seconds=25))
@@ -176,7 +176,9 @@ def test_explicit_case_ai_detection_uses_single_model_attempt(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         analysis.analyze_template("<p>Name:</p>", "en", single_attempt=True)
     assert exc.value.status_code == 503
-    assert len(calls) == 1
+    assert len(calls) == 2
+    assert "gemini-3.5-flash-lite" in calls[0]
+    assert "gemini-3.6-flash" in calls[1]
 
 
 @pytest.mark.parametrize("alias,canonical", [
