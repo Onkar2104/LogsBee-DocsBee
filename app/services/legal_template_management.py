@@ -5,7 +5,7 @@ from app.models.client import utc_now
 
 from fastapi import HTTPException
 
-from app.models.legal_template import LegalTemplate, LegalTemplateVersion
+from app.models.legal_template import LegalTemplate, LegalTemplateVersion, TemplateDriveCleanupJob
 from app.repositories.legal_template_repository import LegalTemplateRepository as Repository
 from app.schemas.legal_template import TemplateCreate, TemplateUpdate
 from app.services.legal_case_template_catalog import resolve_case_template
@@ -76,6 +76,7 @@ class LegalTemplateManagement:
     @classmethod
     def restore_custom(cls, db, user, template_id):
         template = Repository.get_managed(db, user, template_id, lock=True)
+        cls.require_no_cleanup(db, template.id)
         template.deleted_at = None
         template.deleted_by = None
         db.flush()
@@ -96,6 +97,17 @@ class LegalTemplateManagement:
             version.deleted_at = utc_now()
             version.deleted_by = actor_id
         elif not deleted:
+            cls.require_no_cleanup(db, template.id, version.id)
             version.deleted_at = None
             version.deleted_by = None
         db.flush()
+
+
+    @staticmethod
+    def require_no_cleanup(db, template_id, version_id=None):
+        query = select(TemplateDriveCleanupJob.id).where(
+            TemplateDriveCleanupJob.template_id == template_id)
+        if version_id is not None:
+            query = query.where(TemplateDriveCleanupJob.version_id == version_id)
+        if db.scalar(query.limit(1)) is not None:
+            raise HTTPException(409, "Permanent cleanup has been requested; restoration is unavailable.")
