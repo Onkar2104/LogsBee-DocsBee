@@ -131,7 +131,11 @@ def analyze_template(html: str, language: str, *, single_attempt: bool = False):
         "For known client and case keys use exactly the supplied field type. "
         "Use only the specified JSON properties, no extra properties. "
         "Do not identify sensitive identifiers, invent facts or change legal wording. "
-        "Every field must have an insertion. Reuse keys for repeated occurrences of the same fact."
+        "Every field must have an insertion. Reuse keys for repeated occurrences of the same fact. "
+        "Declare each key exactly once in fields. Every insertion must reference a declared key. "
+        "Node indices must be within the supplied array and offsets must be between zero and "
+        "the length of that exact node inclusive. Never place two insertions at the same location. "
+        "Do not invent node indices or offsets based on the entire document."
     )
     payload = {
         "systemInstruction": {"parts": [{"text": instruction}]},
@@ -161,15 +165,33 @@ def analyze_template(html: str, language: str, *, single_attempt: bool = False):
         # Case preparation uses a bounded AI-only fallback sequence.
         attempts = (("gemini-3.5-flash-lite", fallback_timeout), ("gemini-3.6-flash", fallback_timeout))
     last_status = 502
+    validation_reasons = {
+        "Ambiguous canonical field collision.",
+        "Sensitive fields are not supported.",
+        "Invalid insertion reference.",
+        "Invalid insertion offset.",
+        "Both blank replacement offsets are required.",
+        "Replacement range is not a supported blank marker.",
+        "Overlapping blank replacement ranges.",
+        "Overlapping insertion locations.",
+        "Insertion overlaps a blank replacement range.",
+        "Analyze reusable text without internal placeholders.",
+    }
     for index, (model, request_timeout) in enumerate(attempts):
         started_at = time.monotonic()
+        stage = "provider_request"
         try:
             response = httpx.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                 headers={"x-goog-api-key": settings.gemini_api_key},
                 json=payload, timeout=request_timeout)
             response.raise_for_status()
-            raw = json.loads(response.json()["candidates"][0]["content"]["parts"][0]["text"])
+            stage = "provider_response"
+            body = response.json()
+            candidate = body["candidates"][0]
+            stage = "json_plan"
+            raw = json.loads(candidate["content"]["parts"][0]["text"])
+            stage = "compile_plan"
             result = compile_analysis(html, raw, include_insertions=True)
             logger.info("Template analysis completed (model=%s, attempt=%s, elapsed_ms=%s)",
                         model, index + 1, int((time.monotonic() - started_at) * 1000))
@@ -194,7 +216,10 @@ def analyze_template(html: str, language: str, *, single_attempt: bool = False):
                            index + 1, [error["type"] for error in exc.errors(include_input=False)])
             last_status = 502
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
-            logger.warning("Template analysis attempt %s failed: %s", index + 1, type(exc).__name__)
+            reason = str(exc) if type(exc) is ValueError and str(exc) in validation_reasons else type(exc).__name__
+            logger.warning("Template analysis attempt %s failed (model=%s, stage=%s, reason=%s, elapsed_ms=%s)",
+                           index + 1, model, stage, reason,
+                           int((time.monotonic() - started_at) * 1000))
             last_status = 502
         if index + 1 < len(attempts):
             time.sleep(min(5.0, 2 ** index + random.uniform(0, 0.5)))
