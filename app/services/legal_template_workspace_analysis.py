@@ -67,6 +67,16 @@ class WorkspaceAnalysis:
     def save_and_activate(cls, db, user, template_id, **draft):
         """Save reusable content and activate it without detecting fields."""
         try:
+            # An omitted schema remains pending for the original AI workflow.
+            # Do not accept an explicit empty schema as completed analysis.
+            if draft.get("field_schema") is not None:
+                from app.schemas.legal_template_fields import TemplateFieldSchema
+                try:
+                    schema = TemplateFieldSchema.model_validate(draft["field_schema"])
+                except ValueError as exc:
+                    raise HTTPException(422, "Invalid template field schema.") from exc
+                if not schema.fields:
+                    raise HTTPException(422, "Omit the empty field schema to allow AI analysis.")
             version = LegalTemplateWorkspace.save_draft(db, user, template_id, **draft)
             version_id = version.id
             activated = LegalTemplateActivation.activate(db, user, template_id, version_id)
