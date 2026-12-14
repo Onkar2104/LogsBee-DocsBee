@@ -143,7 +143,13 @@ def compile_analysis(html, raw_plan, *, include_insertions=False):
     return _compile_analysis(parse_source(html), raw_plan, include_insertions=include_insertions)
 
 
-def _compile_analysis(source, raw_plan, *, include_insertions):
+class OffsetLocationError(ValueError):
+    def __init__(self, reason, **location):
+        super().__init__(reason)
+        self.location = location
+
+
+def _compile_analysis(source, raw_plan, *, include_insertions, strict_ai_offsets=False):
     plan = AnalysisPlan.model_validate(raw_plan)
     normalized = {}
     for field in plan.field_schema.fields:
@@ -163,7 +169,7 @@ def _compile_analysis(source, raw_plan, *, include_insertions):
     replacement_ranges = {}
     edits = {}
     resolved_insertions = []
-    for item in plan.insertions:
+    for index, item in enumerate(plan.insertions):
         item = item.model_copy(update={"key": FIELD_ALIASES.get(item.key, item.key)})
         if item.key not in fields or item.node >= len(source.nodes):
             raise ValueError("Invalid insertion reference.")
@@ -174,7 +180,22 @@ def _compile_analysis(source, raw_plan, *, include_insertions):
         node = source.nodes[item.node]
         if item.offset > len(node):
             raise ValueError("Invalid insertion offset.")
-        offset = _safe_insertion_offset(node, item.offset)
+        original_offset = item.offset
+        if strict_ai_offsets:
+            if item.remove_start is not None or item.remove_end is not None:
+                raise ValueError("AI text replacement is not permitted.")
+            offset = original_offset
+            # Historical terminal-colon adjustment only. Never relocate an
+            # ambiguous interior offset to the end of a different label.
+            if node[offset:].strip() in (":", "："):
+                offset = len(node.rstrip())
+            if (0 < offset < len(node) and _is_word_character(node[offset - 1])
+                    and _is_word_character(node[offset])):
+                raise OffsetLocationError("Insertion splits a word or blank marker.",
+                                          insertion_index=index, node=item.node,
+                                          offset=original_offset, node_length=len(node))
+        else:
+            offset = _safe_insertion_offset(node, original_offset)
         remove_start, remove_end = item.remove_start, item.remove_end
         if (remove_start is None) != (remove_end is None):
             raise ValueError("Both blank replacement offsets are required.")
@@ -190,8 +211,12 @@ def _compile_analysis(source, raw_plan, *, include_insertions):
         item = item.model_copy(update={"offset": offset})
         location = (item.node, offset)
         if location in locations:
-            raise ValueError("Overlapping insertion locations.")
-        locations[location] = item.key
+            previous_index, previous_offset = locations[location]
+            raise OffsetLocationError("Overlapping insertion locations.",
+                                      insertion_index=index, previous_insertion_index=previous_index,
+                                      node=item.node, offset=original_offset,
+                                      previous_offset=previous_offset, resolved_offset=offset)
+        locations[location] = (index, original_offset)
         resolved_insertions.append(item.model_dump(mode="json"))
         edits.setdefault(item.node, []).append(item)
     for node_index, items in edits.items():
