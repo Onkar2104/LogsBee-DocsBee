@@ -11,7 +11,7 @@ colorama==0.4.6
 cryptography==50.0.2
 dnspython==2.9.2
 email-validator==2.4.0
-fastapi==0.128.8
+fastapi==0.160.0
 greenlet==3.5.6
 h11==0.16.0
 httpcore==1.0.9
@@ -27,7 +27,7 @@ Mako==1.4.3
 MarkupSafe==3.0.4
 opentelemetry-api==1.45.2
 packaging==26.3
-pillow==12.3.0
+pillow==13.0.0
 psutil==7.2.2
 psycopg==3.2.13
 psycopg-binary==3.2.13
@@ -37,15 +37,15 @@ pydantic-settings==2.11.0
 pydantic_core==2.50.2
 Pygments==2.21.0
 python-docx==1.2.0
-python-dotenv==1.0.1
-python-multipart==0.0.20
+python-dotenv==1.2.4
+python-multipart==0.0.31
 PyYAML==6.0.3
 regex==2026.11.7
 reportlab==4.5.1
 requests==2.34.2
-setuptools==78.1.0
+setuptools==84.1.0
 SQLAlchemy==2.0.55
-starlette==0.52.1
+starlette==1.9.0
 truststore==0.10.5
 typing-inspection==0.4.4
 typing_extensions==4.16.0

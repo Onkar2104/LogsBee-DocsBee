@@ -2,6 +2,7 @@ from app.core.performance import PerformanceMiddleware
 from app.integrations.logsbee.client import logsbee_client
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -50,18 +51,12 @@ async def _purge_expired_trash_periodically():
         await asyncio.sleep(3600)
 
 
-app = FastAPI(title=settings.app_name, debug=settings.debug, version="0.1.0")
-app.add_middleware(PerformanceMiddleware)
-
-
-@app.on_event("startup")
 async def start_trash_cleanup():
     global _trash_purge_task
     # External CRON owns scheduled cleanup; do not run a competing startup loop.
     _trash_purge_task = None
 
 
-@app.on_event("shutdown")
 async def stop_trash_cleanup():
     global _trash_purge_task
     if _trash_purge_task:
@@ -73,15 +68,26 @@ async def stop_trash_cleanup():
         _trash_purge_task = None
 
 
-@app.on_event("shutdown")
-def close_identity_connections():
-    logsbee_client.close()
+@asynccontextmanager
+async def application_lifespan(_application: FastAPI):
+    await start_trash_cleanup()
+    start_email_delivery()
+    try:
+        yield
+    finally:
+        try:
+            await stop_trash_cleanup()
+        finally:
+            try:
+                logsbee_client.close()
+            finally:
+                close_external_email_client()
 
 
-app.add_event_handler("startup", start_email_delivery)
-app.add_event_handler("shutdown", close_external_email_client)
-
-
+app = FastAPI(
+    title=settings.app_name, debug=settings.debug, version="0.1.0", lifespan=application_lifespan
+)
+app.add_middleware(PerformanceMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
