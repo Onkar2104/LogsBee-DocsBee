@@ -141,6 +141,15 @@ def test_workspace_schema_rejects_extra_fields():
         TemplateWorkspaceSave(original_content_html=SOURCE, activated=True)
 
 
+def test_workspace_save_requires_explicit_no_field_acknowledgement():
+    empty = {"schema_version": 1, "fields": []}
+    with pytest.raises(ValueError):
+        TemplateWorkspaceSave(original_content_html=SOURCE, field_schema=empty)
+    saved = TemplateWorkspaceSave(original_content_html=SOURCE, field_schema=empty,
+                                  confirm_no_fields=True)
+    assert saved.confirm_no_fields is True
+
+
 def test_revision_copies_source_without_mutating_active_version(monkeypatch):
     template = SimpleNamespace(id=uuid4(), deleted_at=None, status="published", template_scope="custom", created_by=uuid4())
     monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))

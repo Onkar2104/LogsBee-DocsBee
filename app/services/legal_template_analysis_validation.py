@@ -1,6 +1,8 @@
 """Compile AI-proposed insertions without accepting AI-generated HTML."""
-from html import escape
+from html import unescape
 from html.parser import HTMLParser
+import re
+import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
@@ -13,6 +15,9 @@ FIELD_ALIASES = {
     "details.date_of_marriage": "details.marriage_date",
     "details.grounds_for_divorce": "details.divorce_grounds",
     "details.divorce_reasons": "details.divorce_grounds",
+    "details.case_number": "case.case_number",
+    "details.court_name": "case.court_name",
+    "details.filing_date": "case.filing_date",
 }
 
 
@@ -21,6 +26,8 @@ class Insertion(BaseModel):
     node: StrictInt = Field(ge=0)
     offset: StrictInt = Field(ge=0)
     key: str = Field(max_length=150)
+    remove_start: StrictInt | None = Field(default=None, ge=0)
+    remove_end: StrictInt | None = Field(default=None, ge=0)
 
 
 class AnalysisPlan(BaseModel):
@@ -30,36 +37,119 @@ class AnalysisPlan(BaseModel):
 
 
 class SourceParser(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
+    def __init__(self, html):
+        super().__init__(convert_charrefs=False)
+        self.html = html
         self.parts = []
         self.nodes = []
+        self.source_offsets = []
+        self._line_starts = [0, *(match.end() for match in re.finditer("\n", html))]
+        self._text_chunks = []
+        self._offsets = []
+
+    def _position(self):
+        line, column = self.getpos()
+        return self._line_starts[line - 1] + column
+
+    def _finish_node(self):
+        if self._text_chunks:
+            self.parts.append(len(self.nodes))
+            self.nodes.append("".join(self._text_chunks))
+            self.source_offsets.append(self._offsets)
+            self._text_chunks = []
+            self._offsets = []
+
+    def _append_text(self, value, start, end, *, literal):
+        if self._offsets and self._offsets[-1] != start:
+            self._finish_node()
+        if not self._offsets:
+            self._offsets.append(start)
+        self._text_chunks.append(value)
+        if literal:
+            self._offsets.extend(range(start + 1, end + 1))
+        elif value:
+            # A multi-character entity is indivisible in the original HTML.
+            self._offsets.extend([None] * (len(value) - 1))
+            self._offsets.append(end)
+        else:
+            self._offsets[-1] = end
 
     def handle_starttag(self, tag, attrs):
+        self._finish_node()
         self.parts.append(safe_start_tag(tag, attrs))
 
     def handle_startendtag(self, tag, attrs):
-        self.parts.append(safe_start_tag(tag, attrs))
+        self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
+        self._finish_node()
         self.parts.append("</" + tag + ">")
 
     def handle_data(self, data):
-        self.parts.append(len(self.nodes))
-        self.nodes.append(data)
+        start = self._position()
+        self._append_text(data, start, start + len(data), literal=True)
+
+    def _handle_reference(self, reference):
+        start = self._position()
+        if self.html.startswith(";", start + len(reference)):
+            reference += ";"
+        value = unescape(reference)
+        self._append_text(value, start, start + len(reference), literal=value == reference)
+
+    def handle_entityref(self, name):
+        self._handle_reference("&" + name)
+
+    def handle_charref(self, name):
+        self._handle_reference("&#" + name)
+
+    def close(self):
+        super().close()
+        self._finish_node()
+
+    def raw_offset(self, node, offset):
+        position = self.source_offsets[node][offset]
+        if position is None:
+            raise ValueError("Insertion splits an HTML character reference.")
+        return position
 
 
 def parse_source(html):
     if extract_placeholders(html):
         raise ValueError("Analyze reusable text without internal placeholders.")
-    parser = SourceParser()
+    parser = SourceParser(html)
     parser.feed(html)
     parser.close()
     return parser
 
 
-def compile_analysis(html, raw_plan):
-    source = parse_source(html)
+def _is_word_character(character):
+    return character == "_" or unicodedata.category(character)[0] in {"L", "M", "N"}
+
+
+def _safe_insertion_offset(text, offset):
+    """Move ambiguous AI offsets out of words and to the end of their text node."""
+    if 0 < offset < len(text) and _is_word_character(text[offset - 1]) and _is_word_character(text[offset]):
+        # An interior word offset has no reliable semantic boundary. Keep the
+        # entire label together by placing the field at the end of this HTML
+        # text node instead of guessing which later word the model intended.
+        offset = len(text.rstrip())
+    if text[offset:].lstrip().startswith((":", "：")):
+        colon = offset + (len(text[offset:]) - len(text[offset:].lstrip()))
+        offset = colon + 1
+    return offset
+
+
+def compile_analysis(html, raw_plan, *, include_insertions=False):
+    return _compile_analysis(parse_source(html), raw_plan, include_insertions=include_insertions)
+
+
+class OffsetLocationError(ValueError):
+    def __init__(self, reason, **location):
+        super().__init__(reason)
+        self.location = location
+
+
+def _compile_analysis(source, raw_plan, *, include_insertions, strict_ai_offsets=False):
     plan = AnalysisPlan.model_validate(raw_plan)
     normalized = {}
     for field in plan.field_schema.fields:
@@ -74,33 +164,178 @@ def compile_analysis(html, raw_plan):
     fields = normalized
     if any(f.sensitive for f in fields.values()):
         raise ValueError("Sensitive fields are not supported.")
-    locations = set()
+    locations = {}
+    seen_insertions = set()
+    replacement_ranges = {}
     edits = {}
-    for item in plan.insertions:
+    resolved_insertions = []
+    for index, item in enumerate(plan.insertions):
         item = item.model_copy(update={"key": FIELD_ALIASES.get(item.key, item.key)})
         if item.key not in fields or item.node >= len(source.nodes):
             raise ValueError("Invalid insertion reference.")
+        signature = (item.node, item.offset, item.key, item.remove_start, item.remove_end)
+        if signature in seen_insertions:
+            continue
+        seen_insertions.add(signature)
         node = source.nodes[item.node]
         if item.offset > len(node):
             raise ValueError("Invalid insertion offset.")
-        # Move a slot immediately before a terminal colon to after it.
-        if node[item.offset:].strip() in (":", "："):
-            item = item.model_copy(update={"offset": len(node.rstrip())})
-        location = (item.node, item.offset)
+        original_offset = item.offset
+        if strict_ai_offsets:
+            if item.remove_start is not None or item.remove_end is not None:
+                raise ValueError("AI text replacement is not permitted.")
+            offset = original_offset
+            # Historical terminal-colon adjustment only. Never relocate an
+            # ambiguous interior offset to the end of a different label.
+            if node[offset:].strip() in (":", "："):
+                offset = len(node.rstrip())
+            if (0 < offset < len(node) and _is_word_character(node[offset - 1])
+                    and _is_word_character(node[offset])):
+                raise OffsetLocationError("Insertion splits a word or blank marker.",
+                                          insertion_index=index, node=item.node,
+                                          offset=original_offset, node_length=len(node))
+        else:
+            offset = _safe_insertion_offset(node, original_offset)
+        remove_start, remove_end = item.remove_start, item.remove_end
+        if (remove_start is None) != (remove_end is None):
+            raise ValueError("Both blank replacement offsets are required.")
+        if remove_start is not None:
+            if (remove_end < remove_start or remove_end > len(node) or offset > remove_start
+                    or not re.fullmatch(r"\s*(?:_{3,}|\.{4,}|…{2,}|\u2026{2,})\s*",
+                                        node[remove_start:remove_end])):
+                raise ValueError("Replacement range is not a supported blank marker.")
+            ranges = replacement_ranges.setdefault(item.node, [])
+            if any(remove_start < end and start < remove_end for start, end in ranges):
+                raise ValueError("Overlapping blank replacement ranges.")
+            ranges.append((remove_start, remove_end))
+        item = item.model_copy(update={"offset": offset})
+        location = (item.node, offset)
         if location in locations:
-            raise ValueError("Overlapping insertion locations.")
-        locations.add(location)
+            previous_index, previous_offset = locations[location]
+            raise OffsetLocationError("Overlapping insertion locations.",
+                                      insertion_index=index, previous_insertion_index=previous_index,
+                                      node=item.node, offset=original_offset,
+                                      previous_offset=previous_offset, resolved_offset=offset)
+        locations[location] = (index, original_offset)
+        resolved_insertions.append(item.model_dump(mode="json"))
         edits.setdefault(item.node, []).append(item)
+    for node_index, items in edits.items():
+        ranges = replacement_ranges.get(node_index, [])
+        for item in items:
+            if any(start <= item.offset < end
+                   and not (item.remove_start == start and item.offset == start)
+                   for start, end in ranges):
+                raise ValueError("Insertion overlaps a blank replacement range.")
+    replacements = []
+    for node, items in edits.items():
+        value = source.nodes[node]
+        for item in sorted(items, key=lambda x: x.remove_start if x.remove_start is not None else x.offset,
+                           reverse=True):
+            if item.remove_start is not None:
+                value = value[:item.remove_start] + value[item.remove_end:]
+                replacements.append((source.raw_offset(node, item.remove_start),
+                                     source.raw_offset(node, item.remove_end), ""))
+            left = "" if item.offset == 0 or value[item.offset - 1].isspace() else " "
+            right = "" if item.offset == len(value) or value[item.offset].isspace() else " "
+            token = left + "{{" + item.key + "}}" + right
+            offset = source.raw_offset(node, item.offset)
+            replacements.append((offset, offset, token))
+            value = value[:item.offset] + token + value[item.offset:]
     rendered = []
-    for part in source.parts:
-        if isinstance(part, str):
-            rendered.append(part)
-            continue
-        value = source.nodes[part]
-        for item in sorted(edits.get(part, []), key=lambda x: x.offset, reverse=True):
-            value = value[:item.offset] + " {{" + item.key + "}} " + value[item.offset:]
-        rendered.append(escape(value, quote=False))
+    cursor = 0
+    # At a shared boundary, insert the placeholder before consuming a removed blank.
+    for start, end, replacement in sorted(replacements):
+        rendered.extend((source.html[cursor:start], replacement))
+        cursor = end
+    rendered.append(source.html[cursor:])
     compiled = "".join(rendered)
     schema = plan.field_schema.model_dump(mode="json")
     validate_placeholders(compiled, schema)
-    return {"content_html": compiled, "field_schema": schema}
+    result = {"content_html": compiled, "field_schema": schema}
+    if include_insertions:
+        result["insertions"] = resolved_insertions
+    return result
+
+
+class AnchorInsertion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    node: StrictInt = Field(ge=0)
+    anchor: str = Field(min_length=1, max_length=4000)
+    key: str = Field(max_length=150)
+    occurrence: StrictInt | None = Field(default=None, ge=1)
+    context_before: str | None = Field(default=None, max_length=200)
+    context_after: str | None = Field(default=None, max_length=200)
+
+
+class AnchorPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    field_schema: TemplateFieldSchema
+    insertions: list[AnchorInsertion] = Field(max_length=1000)
+
+
+class AnchorLocationError(ValueError):
+    def __init__(self, reason, index, *, matches=None):
+        super().__init__(reason)
+        self.index = index
+        self.matches = matches
+
+
+def _matches_context(text, start, end, item):
+    return (text.endswith(item.context_before or "", 0, start)
+            and text.startswith(item.context_after or "", end))
+
+
+def _anchor_offset(source, item, index):
+    if item.node >= len(source.nodes) or not item.anchor.strip():
+        raise AnchorLocationError("Invalid anchor reference.", index)
+    text = source.nodes[item.node]
+    start = text.find(item.anchor)
+    if start < 0:
+        raise AnchorLocationError("Anchor not found.", index)
+    length = len(item.anchor)
+    if item.occurrence is not None:
+        for matched in range(1, item.occurrence):
+            start = text.find(item.anchor, start + 1)
+            if start < 0:
+                raise AnchorLocationError("Invalid anchor occurrence.", index, matches=matched)
+        if not _matches_context(text, start, start + length, item):
+            raise AnchorLocationError("Anchor context does not match.", index)
+    else:
+        before = item.context_before or ""
+        exact = before + item.anchor + (item.context_after or "")
+        start = text.find(exact)
+        if start < 0:
+            raise AnchorLocationError("Anchor context does not match.", index)
+        next_match = text.find(exact, start + 1)
+        if next_match >= 0:
+            matches = 1
+            while next_match >= 0:
+                matches += 1
+                next_match = text.find(exact, next_match + 1)
+            raise AnchorLocationError("Ambiguous anchor.", index, matches=matches)
+        start += len(before)
+    offset = start + length
+    if _safe_insertion_offset(text, offset) != offset:
+        reason = ("Anchor ends before the full blank marker." if text.startswith("_", offset)
+                  else "Anchor does not end at a safe boundary.")
+        raise AnchorLocationError(reason, index)
+    if source.source_offsets[item.node][offset] is None:
+        raise AnchorLocationError("Insertion splits an HTML character reference.", index)
+    return offset
+
+
+def compile_anchor_analysis(html, raw_plan, *, include_insertions=False):
+    return compile_anchor_plan(parse_source(html), raw_plan, include_insertions=include_insertions)
+
+
+def compile_anchor_plan(source, raw_plan, *, include_insertions=False):
+    """Resolve one exact source location for each AI-provided insertion."""
+    plan = AnchorPlan.model_validate(raw_plan)
+    insertions = []
+    for index, item in enumerate(plan.insertions):
+        offset = _anchor_offset(source, item, index)
+        insertions.append({"node": item.node, "offset": offset, "key": item.key})
+    return _compile_analysis(source, {
+        "field_schema": plan.field_schema.model_dump(mode="json"),
+        "insertions": insertions,
+    }, include_insertions=include_insertions)
