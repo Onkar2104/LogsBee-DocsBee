@@ -130,12 +130,15 @@ class TemplateWorkspaceSave(TemplateRequest):
         return normalize_language(value)
 
 
+
 class TemplateFormatRequest(TemplateRequest):
     original_content_html: str = Field(min_length=1, max_length=200000)
+    formatting_method: Literal["ai"] = "ai"
 
 
 class TemplateFormatResponse(BaseModel):
     formatted_content_html: str
+    formatting_method: Literal["ai"] = "ai"
 
 
 class TemplateWorkspaceResult(BaseModel):
@@ -153,10 +156,34 @@ class TemplateVersionResponse(BaseModel):
     content_html: str
     field_schema: TemplateFieldSchema
     review_status: ReviewStatus
+    reviewed_by: UUID | None = None
     reviewed_at: datetime | None = None
     published_at: datetime | None = None
     original_content_html: str | None = None
     formatted_content_html: str | None = None
+    active_content_variant: Literal["original", "formatted"] = "original"
+    analysis_status: Literal["pending", "completed", "failed"] = "pending"
+    activated_at: datetime | None = None
+    analyzed_at: datetime | None = None
+    storage_status: str | None = None
+    retention_expires_at: datetime | None = None
+    fallback_created_at: datetime | None = None
+    content_expired_at: datetime | None = None
+    created_at: datetime
+
+
+class TemplateVersionMetadataResponse(BaseModel):
+    """Version history fields that do not require retrieving stored content."""
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    template_id: UUID
+    version_number: int
+    language_code: str
+    field_schema: TemplateFieldSchema
+    review_status: ReviewStatus
+    reviewed_by: UUID | None = None
+    reviewed_at: datetime | None = None
+    published_at: datetime | None = None
     active_content_variant: Literal["original", "formatted"] = "original"
     analysis_status: Literal["pending", "completed", "failed"] = "pending"
     activated_at: datetime | None = None
@@ -174,7 +201,7 @@ class TemplateListResponse(BaseModel):
 
 
 class TemplateVersionListResponse(BaseModel):
-    items: list[TemplateVersionResponse]
+    items: list[TemplateVersionMetadataResponse]
     latest_usable_versions: dict[str, int] = Field(default_factory=dict)
     pagination: ClientPagination
 

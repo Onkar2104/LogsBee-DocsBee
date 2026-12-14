@@ -11,6 +11,8 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Inches, Pt
 from docx.oxml.ns import qn
 
+from app.core.performance import measure
+
 
 class _HtmlToDocx(HTMLParser):
     def __init__(self, legal_mode: bool = False):
@@ -120,6 +122,7 @@ class _HtmlToDocx(HTMLParser):
             self.parts.append((data, self.bold, self.italic, self.underline))
 
 
+@measure("docx_generate")
 def html_to_docx(content: str, legal_mode: bool = False) -> bytes:
     parser = _HtmlToDocx(legal_mode=legal_mode)
     parser.feed(content or "")
@@ -133,6 +136,7 @@ def html_to_docx(content: str, legal_mode: bool = False) -> bytes:
     return output.getvalue()
 
 
+@measure("docx_parse")
 def docx_to_html(data: bytes) -> str:
     document = Document(BytesIO(data))
     chunks = []

@@ -68,13 +68,7 @@ class DocumentService:
                 raise HTTPException(422, "New case requires a client and legal document without an existing case.")
             for permission in ("cases.create", "cases.view"):
                 ClientService.get_visible(db, user, data.client_id, permission)
-        remote = None
-        try:
-            remote = GoogleDriveService.upload_document(db, user.id, str(document_id), title, data.content)
-        except HTTPException:
-            db.rollback()
-            remote = None
-        # Drive helpers may commit; revalidate under a parent lock before saving.
+        # Persist first; the scheduled backup worker processes pending content.
         DocumentAssociationService.validate(db, user, data.client_id, data.case_id, lock=True)
         case_id = data.case_id
         if data.create_case:
@@ -100,17 +94,14 @@ class DocumentService:
             **legal_metadata,
             owner_user_id=uuid.UUID(user.id),
             account_id=account_id,
-            drive_file_id=remote.get("id") if remote else None,
-            drive_web_view_link=remote.get("webViewLink") if remote else None,
-            backup_status="backed_up" if remote else "not_backed_up",
-            last_backup_at=datetime.now(timezone.utc) if remote else None,
+            backup_status="not_backed_up",
         )
         try:
             db.add(document)
             db.commit()
             db.refresh(document)
-            if remote:
-                cls._backup_canonical_content(db, document)
+            from app.services.immediate_content_backup import enqueue
+            enqueue(db, Document, document.id)
             return cls._with_content(db, document)
         except Exception:
             db.rollback()
@@ -510,27 +501,9 @@ class DocumentService:
         DocumentRepository.commit(db)
         db.refresh(document)
 
-        if GoogleDriveService.connection(db, str(document.owner_user_id)):
-            try:
-                if document.drive_file_id:
-                    remote = GoogleDriveService.update_drive_document(
-                        db, str(document.owner_user_id), document.drive_file_id, title, content
-                    )
-                else:
-                    remote = GoogleDriveService.upload_document(
-                        db, str(document.owner_user_id), str(document.id), title, content
-                    )
-                if remote:
-                    document.drive_file_id = remote["id"]
-                    document.drive_web_view_link = remote.get("webViewLink") or document.drive_web_view_link
-                    document.backup_status = "backed_up"
-                    document.last_backup_at = datetime.now(timezone.utc)
-                    DocumentRepository.commit(db)
-                    db.refresh(document)
-                    cls._backup_canonical_content(db, document)
-            except HTTPException:
-                db.rollback()
-                document = DocumentRepository.get_active_by_id(db, document_id)
+        from app.services.immediate_content_backup import enqueue
+        enqueue(db, Document, document.id)
+        # Pending rows are durable across process restarts and retried by run_backup.
         return cls._with_content(db, document)
 
     @classmethod

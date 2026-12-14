@@ -4,7 +4,8 @@ import hashlib
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.models.client import utc_now
+from app.models.client import utc_now, ClientCase
+from app.models.document import Document
 from app.models.legal_template import LegalTemplate, LegalTemplateVersion
 from app.repositories.legal_template_repository import LegalTemplateRepository as Repository
 from app.services.legal_template_analysis import analyze_template
@@ -12,10 +13,33 @@ from app.services.legal_template_activation import LegalTemplateActivation
 from app.services.legal_template_workspace import LegalTemplateWorkspace
 from app.services.legal_template_placeholders import validate_placeholders
 from app.services.template_content_storage import TemplateContentStorage
-from app.services.content_backup_worker import backup_custom_template_after_commit
+from app.services.immediate_content_backup import enqueue
 
 
 class WorkspaceAnalysis:
+    @staticmethod
+    def get_editable_draft(db, user, template_id, version_id):
+        template = Repository.get_managed(db, user, template_id)
+        version = db.scalar(select(LegalTemplateVersion).where(
+            LegalTemplateVersion.template_id == template.id,
+            LegalTemplateVersion.id == version_id,
+        ))
+        if version is None or version.deleted_at is not None:
+            raise HTTPException(404, "Template version not found.")
+        if (template.template_scope != "custom" or template.deleted_at is not None or template.status == "archived"
+                or version.content_expired_at is not None):
+            raise HTTPException(409, "Template workspace draft is not editable.")
+        if version.published_at is not None or version.review_status != "draft":
+            raise HTTPException(409, "Create or open an editable template draft first.")
+        if version.activated_at is not None:
+            referenced_case = db.scalar(select(ClientCase.id).where(
+                ClientCase.primary_template_version_id == version.id).limit(1))
+            referenced_document = db.scalar(select(Document.id).where(
+                Document.template_version_id == version.id).limit(1))
+            if referenced_case is not None or referenced_document is not None:
+                raise HTTPException(409, "This version is used by existing cases or documents. Create Version to preserve their content.")
+        return template, version
+
     @staticmethod
     def _load(db, user, template_id, version_id, *, allow_activated=False):
         template = Repository.get_managed(db, user, template_id, lock=True)
@@ -23,11 +47,11 @@ class WorkspaceAnalysis:
             LegalTemplateVersion.template_id == template.id,
             LegalTemplateVersion.id == version_id,
         ).with_for_update().execution_options(populate_existing=True))
-        if version is None:
+        if version is None or version.deleted_at is not None:
             raise HTTPException(404, "Template version not found.")
         if version.content_expired_at is not None:
             raise HTTPException(410, "Template content has expired.")
-        if (template.status == "archived" or (version.activated_at is not None and not allow_activated)
+        if (template.deleted_at is not None or template.status == "archived" or (version.activated_at is not None and not allow_activated)
                 or version.published_at is not None or version.review_status != "draft"
                 or version.original_content_html is None):
             raise HTTPException(409, "Template workspace draft is not editable.")
@@ -41,7 +65,7 @@ class WorkspaceAnalysis:
 
     @classmethod
     def save_and_activate(cls, db, user, template_id, **draft):
-        """Save reusable content without contacting the AI provider."""
+        """Save reusable content and activate it without detecting fields."""
         try:
             version = LegalTemplateWorkspace.save_draft(db, user, template_id, **draft)
             version_id = version.id
@@ -49,7 +73,7 @@ class WorkspaceAnalysis:
             result = {"version_id": version_id, "analysis_status": activated.analysis_status,
                       "activated": True}
             db.commit()
-            backup_custom_template_after_commit(db, version_id)
+            enqueue(db, LegalTemplateVersion, version_id)
             return result
         except Exception:
             db.rollback()
@@ -64,7 +88,7 @@ class WorkspaceAnalysis:
         except Exception:
             db.rollback()
             raise
-        backup_custom_template_after_commit(db, version_id)
+        enqueue(db, LegalTemplateVersion, version_id)
         return cls.analyze_saved(db, user, template_id, version_id)
 
     @classmethod
@@ -91,7 +115,9 @@ class WorkspaceAnalysis:
             if result["analysis_content_hash"] != digest:
                 raise ValueError("Analysis hash mismatch.")
             validate_placeholders(result["content_html"], result["field_schema"])
-        except (HTTPException, ValueError, KeyError, TypeError):
+        except HTTPException as exc:
+            result = None
+        except (ValueError, KeyError, TypeError):
             result = None
 
         try:
@@ -118,7 +144,7 @@ class WorkspaceAnalysis:
                 db.flush()
                 LegalTemplateActivation.activate(db, user, template_id, version_id)
             db.commit()
-            backup_custom_template_after_commit(db, version_id)
+            enqueue(db, LegalTemplateVersion, version_id)
             return {"version_id": version_id, "analysis_status": status,
                     "activated": status == "completed"}
         except Exception:

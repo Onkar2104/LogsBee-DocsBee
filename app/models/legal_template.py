@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint, false, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -21,6 +21,7 @@ class LegalTemplate(Base):
         Index("uq_system_template_key", "template_key", unique=True, postgresql_where=text("template_scope = 'system'")),
         UniqueConstraint("account_id", "template_key", name="uq_account_template_key"),
         Index("ix_template_account_scope_created", "account_id", "template_scope", "created_at", "id"),
+        Index("ix_template_trash_age", "deleted_at", "id", postgresql_where=text("deleted_at IS NOT NULL")),
         Index("ix_template_category_type_kind", "legal_category", "case_type", "template_kind"),
         Index("ix_templates_name_trgm", "name", postgresql_using="gin", postgresql_ops={"name": "gin_trgm_ops"}).ddl_if(dialect="postgresql"),
         Index("ix_templates_category_trgm", "legal_category", postgresql_using="gin", postgresql_ops={"legal_category": "gin_trgm_ops"}).ddl_if(dialect="postgresql"),
@@ -39,6 +40,9 @@ class LegalTemplate(Base):
     document_type: Mapped[str] = mapped_column(String(100), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft", server_default="draft")
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    deleted_version_numbers: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
@@ -47,6 +51,7 @@ class LegalTemplateVersion(Base):
     __tablename__ = "legal_template_versions"
     __table_args__ = (
         Index("ix_legal_template_versions_fallback_age", "fallback_created_at"),
+        Index("ix_template_version_trash_age", "deleted_at", "id", postgresql_where=text("deleted_at IS NOT NULL")),
         UniqueConstraint("template_id", "language_code", "version_number", name="uq_template_language_version"),
         Index("ix_template_published_language_version", "template_id", "language_code", "version_number", postgresql_where=text("published_at IS NOT NULL")),
         CheckConstraint("published_at IS NULL OR (review_status = 'approved' AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)", name="ck_template_version_publication"),
@@ -84,6 +89,8 @@ class LegalTemplateVersion(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
@@ -110,3 +117,31 @@ class CaseTemplateDetail(Base):
     updated_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class TemplateDriveCleanupJob(Base):
+    __tablename__ = "template_drive_cleanup_queue"
+    __table_args__ = (
+        UniqueConstraint("file_id", name="uq_template_cleanup_file"),
+        UniqueConstraint("version_id", name="uq_template_cleanup_version"),
+        CheckConstraint("status IN ('pending','processing','completed','blocked')", name="ck_template_cleanup_status"),
+        CheckConstraint("attempts >= 0", name="ck_template_cleanup_attempts"),
+        Index("ix_template_cleanup_due", "status", "next_attempt_at"),
+        Index("ix_template_cleanup_template", "template_id", "purge_template"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    template_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("legal_templates.id", name="fk_template_cleanup_template", ondelete="RESTRICT"), nullable=False)
+    version_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("legal_template_versions.id", name="fk_template_cleanup_version", ondelete="RESTRICT"), nullable=False)
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    file_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    purge_template: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    remote_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    drive_account_email: Mapped[str | None] = mapped_column(String(320))

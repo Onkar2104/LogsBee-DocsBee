@@ -32,9 +32,9 @@ from app.models.reminder_consent import ReminderConsent
 
 from app.models.reminder_delivery import ReminderDelivery
 
-from app.models.legal_template import LegalTemplate, LegalTemplateVersion, CaseTemplateDetail
+from app.models.legal_template import LegalTemplate, LegalTemplateVersion, CaseTemplateDetail, TemplateDriveCleanupJob
 
-__all__ += ["LegalTemplate", "LegalTemplateVersion", "CaseTemplateDetail"]
+__all__ += ["LegalTemplate", "LegalTemplateVersion", "CaseTemplateDetail", "TemplateDriveCleanupJob"]
 
 
 # Existing SQL-managed table from migration 0017. Register metadata only;

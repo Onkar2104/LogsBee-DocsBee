@@ -1,5 +1,6 @@
 from app.core.performance import PerformanceMiddleware
 from app.integrations.logsbee.client import logsbee_client
+from app.services.google_drive_service import GoogleDriveService
 import asyncio
 import logging
 
@@ -75,6 +76,7 @@ async def stop_trash_cleanup():
 @app.on_event("shutdown")
 def close_identity_connections():
     logsbee_client.close()
+    GoogleDriveService.close_http_client()
 
 
 app.add_middleware(

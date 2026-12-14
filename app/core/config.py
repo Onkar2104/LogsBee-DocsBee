@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     logsbee_user_api_timeout_seconds: float
     logsbee_authorization_context_enabled: bool = False
     logsbee_identity_read_coalescing_enabled: bool = False
+    performance_timing_enabled: bool = False
     cors_origins: str
 
     # Server-side document formatting (Gemini free-tier model only)

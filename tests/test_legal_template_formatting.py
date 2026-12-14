@@ -12,10 +12,10 @@ from app.services.legal_template_formatting import format_template_content, Docu
 
 @pytest.mark.parametrize("label", ["Applicant name:", "अर्जदाराचे नाव:", "आवेदक का नाम:"])
 def test_format_preserves_multilingual_wording(monkeypatch, label):
-    formatted = f"<p><strong>{label}</strong></p>"
-    provider = Mock(return_value=({}, formatted))
+    formatted = f"<p>{label}</p>"
+    provider = Mock(return_value=({"blocks": [{"type": "paragraph", "text": label}]}, formatted))
     monkeypatch.setattr(DocumentFormattingService, "format_transcript", provider)
-    assert format_template_content(f"<p>{label}</p>") == formatted
+    assert format_template_content(f"<p>{label}</p>", "ai") == (formatted, False)
     provider.assert_called_once_with(label, document_mode="format", template_improvement=True)
 
 
@@ -29,18 +29,28 @@ def test_invalid_source_never_calls_provider(monkeypatch, html):
     provider.assert_not_called()
 
 
+def test_complex_template_structure_calls_ai(monkeypatch):
+    html = "<p>Opening</p><ol><li>First clause</li></ol>"
+    provider = Mock(return_value=({"blocks": [{"type": "paragraph", "text": "Opening"}, {"type": "paragraph", "text": "First clause"}]}, html))
+    monkeypatch.setattr(DocumentFormattingService, "format_transcript", provider)
+    assert format_template_content(html) == (html, False)
+    provider.assert_called_once()
+
+
 @pytest.mark.parametrize("output", ["<p>Name: John</p>", "<p>Address:</p>", "<script>Name:</script>"])
-def test_invalid_formatted_output(monkeypatch, output):
-    monkeypatch.setattr(DocumentFormattingService, "format_transcript", Mock(return_value=({}, output)))
-    with pytest.raises(HTTPException) as exc:
-        format_template_content("<p>Name:</p>")
-    assert exc.value.status_code == 502
+def test_invalid_formatted_output_retains_original_with_local_fallback(monkeypatch, output):
+    monkeypatch.setattr(DocumentFormattingService, "format_transcript", Mock(return_value=(
+        {"blocks": [{"type": "paragraph", "text": "Name: John"}]}, output)))
+    original = "<p><strong>Name:</strong></p>"
+    result, local = format_template_content(original)
+    assert result == original
+    assert local is True
 
 
 def test_provider_failure(monkeypatch):
     monkeypatch.setattr(DocumentFormattingService, "format_transcript", Mock(side_effect=HTTPException(503)))
     with pytest.raises(HTTPException) as exc:
-        format_template_content("<p>Name:</p>")
+        format_template_content("<p>Name:</p>", "ai")
     assert exc.value.status_code == 503
 
 
@@ -56,7 +66,7 @@ def test_permission_failure(monkeypatch, status):
 
 
 def test_archived_template(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="archived")))
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="archived", deleted_at=None)))
     formatter = Mock()
     monkeypatch.setattr(routes, "format_template_content", formatter)
     with pytest.raises(HTTPException) as exc:
@@ -66,16 +76,59 @@ def test_archived_template(monkeypatch):
 
 
 def test_format_route_does_not_persist(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft")))
-    db = Mock()
-    def format_content(html):
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft", deleted_at=None)))
+    db, user = Mock(), Mock()
+    def format_content(html, method, **_kwargs):
+
         db.rollback.assert_called_once()
-        return html
+        assert method == "ai"
+        return html, False
     monkeypatch.setattr(routes, "format_template_content", format_content)
     html = "<p>Name:</p>"
-    assert routes.format_template(uuid4(), TemplateFormatRequest(original_content_html=html), db=db, user=Mock()) == {"formatted_content_html": html}
+    assert routes.format_template(uuid4(), TemplateFormatRequest(original_content_html=html), db=db, user=user) == {
+        "formatted_content_html": html, "formatting_method": "ai"}
     db.commit.assert_not_called()
     db.add.assert_not_called()
+
+
+def test_format_route_rejects_deterministic_fallback(monkeypatch):
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft", deleted_at=None)))
+    formatter = Mock(return_value=("<p>Name:</p>", True))
+    monkeypatch.setattr(routes, "format_template_content", formatter)
+    db, user = Mock(), Mock()
+    with pytest.raises(HTTPException) as exc:
+        routes.format_template(uuid4(), TemplateFormatRequest(original_content_html="<p>Name:</p>"),
+                               db=db, user=user)
+    assert exc.value.status_code == 422
+
+    formatter.assert_called_once_with("<p>Name:</p>", "ai", db=db, user=user)
+    db.commit.assert_not_called()
+    db.add.assert_not_called()
+
+
+def test_non_ai_format_is_rejected(monkeypatch):
+    provider = Mock()
+    monkeypatch.setattr(DocumentFormattingService, "format_transcript", provider)
+    with pytest.raises(HTTPException) as exc:
+        format_template_content("<p>Name:</p>", "quick")
+    assert exc.value.status_code == 422
+    provider.assert_not_called()
+    with pytest.raises(ValueError):
+        TemplateFormatRequest(original_content_html="<p>Name:</p>", formatting_method="quick")
+
+
+def test_ai_format_runs_without_organization_preference(monkeypatch):
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft", deleted_at=None)))
+    formatted = "<h1>Name:</h1>"
+    formatter = Mock(return_value=(formatted, False))
+    monkeypatch.setattr(routes, "format_template_content", formatter)
+    db, user = Mock(), Mock()
+    result = routes.format_template(
+        uuid4(), TemplateFormatRequest(original_content_html="<p>Name:</p>", formatting_method="ai"),
+        db=db, user=user)
+
+    formatter.assert_called_once()
+    assert result == {"formatted_content_html": formatted, "formatting_method": "ai"}
 
 
 def test_format_request_rejects_extra_fields():

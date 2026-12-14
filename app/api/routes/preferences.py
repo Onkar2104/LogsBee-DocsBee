@@ -1,3 +1,4 @@
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -86,3 +87,4 @@ def update_preferences(
     db.commit()
     db.refresh(row)
     return _serialize(row)
+

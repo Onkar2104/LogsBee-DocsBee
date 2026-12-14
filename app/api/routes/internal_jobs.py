@@ -39,6 +39,13 @@ def run_job(job: str, authorization: str = Header(default="")):
             if job == "trash-cleanup":
                 with SessionLocal() as db:
                     result = DocumentService.purge_expired_trash(db, dry_run=not settings.trash_cleanup_apply_enabled)
+                from app.services.template_trash_cleanup import TemplateTrashCleanup
+                from app.services.template_drive_cleanup_queue import run_pending
+                with SessionLocal() as db:
+                    result["template_cleanup"] = TemplateTrashCleanup.run_expired(
+                        db, dry_run=not settings.trash_cleanup_apply_enabled)
+                    result["template_drive_cleanup"] = run_pending(
+                        db, dry_run=not settings.trash_cleanup_apply_enabled)
             elif job == "expire-content":
                 from app.services.content_retention_worker import expire_unbacked_content
                 with SessionLocal() as db:

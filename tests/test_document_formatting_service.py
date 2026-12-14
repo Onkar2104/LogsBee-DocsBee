@@ -319,10 +319,10 @@ def test_formatting_maps_gemini_rate_limit_to_retryable_error(monkeypatch, caplo
     assert "Gemini rate limit received" in caplog.text
     assert "model=gemini-3.8-flash" in caplog.text
     assert "RESOURCE_EXHAUSTED" in caplog.text
-    assert "Quota exceeded for this project." in caplog.text
+    assert "Quota exceeded for this project." not in caplog.text
     assert "retry_after=30" in caplog.text
     assert "test-secret-api-key" not in caplog.text
-    assert "[REDACTED]" in caplog.text
+    assert "message=" not in caplog.text
 
 
 
@@ -587,13 +587,28 @@ def test_drive_request_maps_google_api_failure_to_safe_http_error(monkeypatch):
         response = httpx.Response(503, request=request)
         raise httpx.HTTPStatusError("provider details", request=request, response=response)
 
-    monkeypatch.setattr(httpx, "request", fail_request)
+    monkeypatch.setattr(
+        GoogleDriveService, "_http_client",
+        lambda: type("FailingClient", (), {"request": staticmethod(fail_request)})(),
+    )
     with pytest.raises(HTTPException) as error:
         GoogleDriveService._drive_request(
             "GET", "https://www.googleapis.com/drive/v3/files", "token"
         )
     assert error.value.status_code == 502
     assert "provider details" not in error.value.detail
+
+
+def test_drive_http_client_reuses_and_closes_connection_pool():
+    from app.services.google_drive_service import GoogleDriveService
+
+    GoogleDriveService.close_http_client()
+    first = GoogleDriveService._http_client()
+    assert GoogleDriveService._http_client() is first
+    GoogleDriveService.close_http_client()
+    replacement = GoogleDriveService._http_client()
+    assert replacement is not first
+    GoogleDriveService.close_http_client()
 
 
 def test_replacing_formatted_drive_version_updates_existing_docx(monkeypatch):

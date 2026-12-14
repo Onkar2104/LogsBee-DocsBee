@@ -75,10 +75,11 @@ def test_template_backup_rechecks_parent_and_snapshot(monkeypatch, change):
                           canonical_drive_file_id=None, canonical_content_sha256=None,
                           content_html="original")
     db = MagicMock()
-    db.get.side_effect = [row, parent]
+    db.get.return_value = row
     db.scalar.side_effect = [parent, row]
 
     def upload(*args):
+        db.commit.assert_not_called()
         if change == "owner":
             parent.created_by = uuid4()
         elif change == "scope":
@@ -102,10 +103,10 @@ def test_template_backup_rechecks_parent_and_snapshot(monkeypatch, change):
     if change == "none":
         assert row.storage_owner_user_id == owner
         assert row.canonical_drive_file_id == "uploaded-file"
-        assert db.commit.call_count == 2
+        db.commit.assert_called_once()
     else:
         db.rollback.assert_called_once()
-        assert db.commit.call_count == 1
+        db.commit.assert_not_called()
         assert row.canonical_drive_file_id == ("newer-file" if change == "refs" else None)
 
 

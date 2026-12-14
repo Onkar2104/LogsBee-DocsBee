@@ -1,5 +1,7 @@
 """Custom template management. The caller owns the transaction."""
 from uuid import uuid4
+from sqlalchemy import select
+from app.models.client import utc_now
 
 from fastapi import HTTPException
 
@@ -9,6 +11,7 @@ from app.schemas.legal_template import TemplateCreate, TemplateUpdate
 from app.services.legal_case_template_catalog import resolve_case_template
 from app.services.legal_supporting_template_drafts import SUPPORTING_TYPES
 from app.services.legal_template_placeholders import validate_placeholders
+from app.services.template_drive_cleanup_queue import cancel_unused, jobs_for
 
 
 class LegalTemplateManagement:
@@ -53,7 +56,7 @@ class LegalTemplateManagement:
     @classmethod
     def update_custom(cls, db, user, template_id, data: TemplateUpdate):
         template = Repository.get_managed(db, user, template_id, lock=True)
-        if template.status == "archived":
+        if template.status == "archived" or template.deleted_at is not None:
             raise HTTPException(409, "Archived templates cannot be edited.")
         template.name = data.name
         db.flush()
@@ -63,7 +66,49 @@ class LegalTemplateManagement:
     def archive_custom(cls, db, user, template_id):
         """Idempotent soft deletion; retain versions and document references."""
         template = Repository.get_managed(db, user, template_id, lock=True)
-        if template.status != "archived":
-            template.status = "archived"
+        if template.deleted_at is None:
+            cancel_unused(db, jobs_for(db, template.id))
+            _, actor_id = Repository.require_admin(user)
+            template.deleted_at = utc_now()
+            template.deleted_by = actor_id
             db.flush()
         return template
+
+
+    @classmethod
+    def restore_custom(cls, db, user, template_id):
+        template = Repository.get_managed(db, user, template_id, lock=True)
+        if template.deleted_at is None:
+            return
+        expiration_dates = list(db.scalars(select(LegalTemplateVersion.content_expired_at).where(
+            LegalTemplateVersion.template_id == template.id
+        ).with_for_update()))
+        if expiration_dates and all(date is not None for date in expiration_dates):
+            raise HTTPException(410, "Template content has expired.")
+        cancel_unused(db, jobs_for(db, template.id))
+        template.deleted_at = None
+        template.deleted_by = None
+        db.flush()
+
+    @classmethod
+    def set_version_deleted(cls, db, user, template_id, version_id, *, deleted):
+        template = Repository.get_managed(db, user, template_id, lock=True)
+        if template.deleted_at is not None or template.status == "archived":
+            raise HTTPException(409, "Restore the parent template first.")
+        version = db.scalar(select(LegalTemplateVersion).where(
+            LegalTemplateVersion.template_id == template.id,
+            LegalTemplateVersion.id == version_id
+        ).with_for_update().execution_options(populate_existing=True))
+        if version is None:
+            raise HTTPException(404, "Template version not found.")
+        if deleted and version.deleted_at is None:
+            _, actor_id = Repository.require_admin(user)
+            version.deleted_at = utc_now()
+            version.deleted_by = actor_id
+        elif not deleted and version.deleted_at is not None:
+            if version.content_expired_at is not None:
+                raise HTTPException(410, "Template version content has expired.")
+            cancel_unused(db, jobs_for(db, template.id, version.id))
+            version.deleted_at = None
+            version.deleted_by = None
+        db.flush()

@@ -27,9 +27,19 @@ def test_timing_enabled(monkeypatch):
 
 
 def test_timing_disabled_by_default(monkeypatch):
+    from app.core.config import settings
     monkeypatch.delenv("PERFORMANCE_TIMING_ENABLED", raising=False)
+    monkeypatch.setattr(settings, "performance_timing_enabled", False)
     with TestClient(make_app()) as client:
         assert "Server-Timing" not in client.get("/probe").headers
+
+
+def test_timing_reads_dotenv_backed_settings(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.delenv("PERFORMANCE_TIMING_ENABLED", raising=False)
+    monkeypatch.setattr(settings, "performance_timing_enabled", True)
+    with TestClient(make_app()) as client:
+        assert "Server-Timing" in client.get("/probe").headers
 
 
 def test_database_timing(monkeypatch):
@@ -101,3 +111,29 @@ def test_failed_operation_timing(monkeypatch):
         response = client.get("/reject")
         assert response.status_code == 401
         assert 'auth_calls;desc="1"' in response.headers["Server-Timing"]
+
+
+def test_granular_storage_timing_is_nested_in_one_header(monkeypatch):
+    from app.core.performance import measure, measure_operation
+    monkeypatch.setenv("PERFORMANCE_TIMING_ENABLED", "true")
+    app = make_app()
+
+    @measure("drive_http")
+    def request():
+        with measure_operation("drive_file_search"):
+            raise RuntimeError("provider failure")
+
+    @app.get("/drive-probe")
+    def probe():
+        try:
+            request()
+        except RuntimeError:
+            return {"ok": False}
+
+    with TestClient(app) as client:
+        response = client.get("/drive-probe")
+        timing = response.headers["Server-Timing"]
+        assert response.json() == {"ok": False}
+        assert 'drive_http_calls;desc="1"' in timing
+        assert 'drive_file_search_calls;desc="1"' in timing
+        assert len(response.headers.get_list("Server-Timing")) == 1
