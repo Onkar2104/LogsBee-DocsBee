@@ -487,7 +487,9 @@ def test_partial_blank_gets_targeted_offset_feedback(monkeypatch):
     def post(url, **kwargs):
         calls.append(url)
         if len(calls) == 1:
-            return model_plan(url, plan("x" * 999, key, field_type="integer"))
+            invalid = plan("Petition year", key, field_type="integer")
+            invalid["insertions"][0]["offset"] = 999
+            return model_plan(url, invalid)
         feedback = json.loads(kwargs["json"]["contents"][0]["parts"][-1]["text"])
         assert feedback["reason"] == "Invalid insertion offset."
         assert "Unicode offsets" in feedback["hint"]
