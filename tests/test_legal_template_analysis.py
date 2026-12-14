@@ -581,3 +581,52 @@ def test_restored_ai_contract_uses_offsets_and_distinct_party_locations(monkeypa
     result = analysis.analyze_template(html, "en", single_attempt=True)
     assert "Petitioner Name: {{client.full_name}}" in result["content_html"]
     assert "Respondent Name: {{details.respondent_full_name}}" in result["content_html"]
+
+
+def test_ai_collision_feedback_identifies_both_offsets_without_relocation(monkeypatch):
+    case_settings(monkeypatch)
+    html = "<p>Petitioner Name: ___ Respondent Name: ___</p>"
+    data = plan("Petitioner Name:")
+    data["field_schema"]["fields"].append({
+        "key": "details.respondent_full_name", "label": "Respondent name", "field_type": "text"})
+    data["insertions"].append({"node": 0, "offset": len("Petitioner Name:"),
+                               "key": "details.respondent_full_name"})
+    calls = []
+    def post(url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            return model_plan(url, data)
+        feedback = json.loads(kwargs["json"]["contents"][0]["parts"][-1]["text"])
+        assert feedback["reason"] == "Overlapping insertion locations."
+        assert feedback["location"] == {
+            "insertion_index": 1, "previous_insertion_index": 0, "node": 0,
+            "offset": 16, "previous_offset": 16, "resolved_offset": 16}
+        data["insertions"][1]["offset"] = len("Petitioner Name: ___ Respondent Name:")
+        return model_plan(url, data)
+    mock_provider(monkeypatch, post)
+    result = analysis.analyze_template(html, "en", single_attempt=True)
+    assert len(calls) == 2
+    assert "Petitioner Name: {{client.full_name}}" in result["content_html"]
+    assert "Respondent Name: {{details.respondent_full_name}}" in result["content_html"]
+
+
+def test_ai_interior_offset_is_rejected_instead_of_moving_to_node_end(monkeypatch):
+    case_settings(monkeypatch)
+    html = "<p>Petitioner Name: ___ Respondent Name: ___</p>"
+    data = plan("Petitioner Name:")
+    data["insertions"][0]["offset"] = 2
+    calls = []
+    def post(url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            return model_plan(url, data)
+        feedback = json.loads(kwargs["json"]["contents"][0]["parts"][-1]["text"])
+        assert feedback["reason"] == "Insertion splits a word or blank marker."
+        assert feedback["location"]["offset"] == 2
+        data["insertions"][0]["offset"] = len("Petitioner Name:")
+        return model_plan(url, data)
+    mock_provider(monkeypatch, post)
+    result = analysis.analyze_template(html, "en", single_attempt=True)
+    assert len(calls) == 2
+    assert "Petitioner Name: {{client.full_name}}" in result["content_html"]
+    assert result["content_html"].endswith("Respondent Name: ___</p>")
