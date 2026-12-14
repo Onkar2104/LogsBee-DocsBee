@@ -143,6 +143,7 @@ class TemplateWorkspaceSave(TemplateRequest):
         return self
 
 
+
 class TemplateFormatRequest(TemplateRequest):
     original_content_html: str = Field(min_length=1, max_length=200000)
     formatting_method: Literal["ai"] = "ai"

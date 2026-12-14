@@ -14,7 +14,6 @@ from app.services.legal_template_workspace import LegalTemplateWorkspace
 from app.services.legal_template_placeholders import validate_placeholders
 from app.services.template_content_storage import TemplateContentStorage
 from app.services.immediate_content_backup import enqueue
-from app.schemas.legal_template_fields import TemplateFieldSchema
 
 
 class WorkspaceAnalysis:
@@ -65,17 +64,19 @@ class WorkspaceAnalysis:
                 version.formatted_content_html, version.active_content_variant)
 
     @classmethod
-    def save_and_activate(cls, db, user, template_id, *, confirm_no_fields=False, **draft):
-        """Save reusable content without contacting the AI provider."""
+    def save_and_activate(cls, db, user, template_id, **draft):
+        """Save reusable content and activate it without detecting fields."""
         try:
-            field_schema = draft.get("field_schema")
-            if field_schema is not None:
-                schema = TemplateFieldSchema.model_validate(field_schema)
-                if not schema.fields and not confirm_no_fields:
-                    raise HTTPException(422, "Explicit confirmation is required when no fields are configured.")
-                if schema.fields and confirm_no_fields:
-                    raise HTTPException(422, "No-fields confirmation cannot include configured fields.")
-                draft["field_schema"] = schema.model_dump(mode="json")
+            # An omitted schema remains pending for the original AI workflow.
+            # Do not accept an explicit empty schema as completed analysis.
+            if draft.get("field_schema") is not None:
+                from app.schemas.legal_template_fields import TemplateFieldSchema
+                try:
+                    schema = TemplateFieldSchema.model_validate(draft["field_schema"])
+                except ValueError as exc:
+                    raise HTTPException(422, "Invalid template field schema.") from exc
+                if not schema.fields:
+                    raise HTTPException(422, "Omit the empty field schema to allow AI analysis.")
             version = LegalTemplateWorkspace.save_draft(db, user, template_id, **draft)
             version_id = version.id
             activated = LegalTemplateActivation.activate(db, user, template_id, version_id)
