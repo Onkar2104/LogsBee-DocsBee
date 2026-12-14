@@ -3,19 +3,30 @@ import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 
-from sqlalchemy import select, or_, func
+from sqlalchemy import and_, exists, select, or_, func
 from app.core.performance import measure
 from app.core.config import settings
 from app.models.document import Document
 from app.models.document_format_version import DocumentFormatVersion
 from app.models.google_drive import AudioRecording, GoogleDriveConnection
-from app.models.legal_template import LegalTemplate, LegalTemplateVersion
+from app.models.legal_template import LegalTemplate, LegalTemplateVersion, TemplateDriveCleanupJob
 from app.models.user_settings import UserSettings
 from app.services.drive_content_storage import DriveContentStorage
 from app.services.google_drive_service import GoogleDriveService
 from app.services.template_content_storage import TemplateContentStorage
+from app.services.template_trash_cleanup import referenced_version
 
 log = logging.getLogger(__name__)
+
+
+def template_backup_allowed():
+    template, version, job = LegalTemplate, LegalTemplateVersion, TemplateDriveCleanupJob
+    return and_(
+        or_(and_(template.deleted_at.is_(None), version.deleted_at.is_(None)),
+            referenced_version(version.id)),
+        ~exists().where(job.template_id == template.id,
+                        or_(job.purge_template.is_(True), job.version_id == version.id)),
+    )
 
 
 @measure("content_staging")
@@ -33,12 +44,24 @@ def stage(db, model, row_id, owner_id, fields, *, verify_readback=False):
             return False
     if model is LegalTemplateVersion:
         parent_id = row.template_id
-        parent = db.get(LegalTemplate, parent_id)
+        # Keep parent and version locked from the eligibility check through the
+        # remote write and metadata commit. Cleanup uses the same lock order.
+        parent = db.scalar(select(LegalTemplate).where(LegalTemplate.id == parent_id)
+                           .with_for_update().execution_options(populate_existing=True))
+        row = db.scalar(select(LegalTemplateVersion).join(LegalTemplate).where(
+            LegalTemplateVersion.id == row_id, LegalTemplateVersion.template_id == parent_id,
+            template_backup_allowed()
+        ).with_for_update(of=LegalTemplateVersion).execution_options(populate_existing=True))
         if (parent is None or parent.template_scope != "custom"
+                or row is None or row.content_expired_at is not None
                 or (row.storage_owner_user_id or parent.created_by) != owner_id):
+            db.rollback()
             return False
     if row.fallback_created_at is None:
-        return bool(row.canonical_content_sha256 and row.canonical_drive_file_id)
+        backed_up = bool(row.canonical_content_sha256 and row.canonical_drive_file_id)
+        if model is LegalTemplateVersion:
+            db.rollback()
+        return backed_up
     snapshot = deepcopy({name: getattr(row, name) for name in fields})
     original_refs = (row.canonical_drive_file_id, row.canonical_content_sha256)
     if row.canonical_content_sha256 and row.canonical_drive_file_id:
@@ -48,12 +71,15 @@ def stage(db, model, row_id, owner_id, fields, *, verify_readback=False):
         encoded = json.dumps({"schema_version": 1, **snapshot}, ensure_ascii=False,
                              allow_nan=False, separators=(",", ":")).encode("utf-8")
         if sha256(encoded).hexdigest() == row.canonical_content_sha256:
-            if not verify_readback:
-                return True
-            return DriveContentStorage.download(db, owner_id, row.canonical_drive_file_id,
+            verified = not verify_readback or DriveContentStorage.download(
+                db, owner_id, row.canonical_drive_file_id,
                 row.canonical_content_sha256) == {"schema_version": 1, **snapshot}
+            if model is LegalTemplateVersion:
+                db.rollback()
+            return verified
     fallback_age = row.fallback_created_at
-    db.commit()
+    if model is not LegalTemplateVersion:
+        db.commit()
     remote = DriveContentStorage.upload(db, owner_id, row_id, {"schema_version": 1, **snapshot})
     if verify_readback and DriveContentStorage.download(db, owner_id, remote["file_id"], remote["sha256"]) != {"schema_version": 1, **snapshot}:
         db.rollback()
@@ -64,15 +90,8 @@ def stage(db, model, row_id, owner_id, fields, *, verify_readback=False):
         if parent is None or parent.is_deleted or parent.owner_user_id != owner_id:
             db.rollback()
             return False
-    if model is LegalTemplateVersion:
-        # Use the same parent-first lock order as template management and cleanup.
-        parent = db.scalar(select(LegalTemplate).where(LegalTemplate.id == parent_id)
-                           .with_for_update().execution_options(populate_existing=True))
-        if parent is None or parent.template_scope != "custom":
-            db.rollback()
-            return False
-    current = db.scalar(select(model).where(model.id == row_id)
-                        .with_for_update().execution_options(populate_existing=True))
+    current = row if model is LegalTemplateVersion else db.scalar(
+        select(model).where(model.id == row_id).with_for_update().execution_options(populate_existing=True))
     if current is None or getattr(current, "is_deleted", False) or current.content_expired_at is not None or current.fallback_created_at != fallback_age or any(
             getattr(current, name) != value for name, value in snapshot.items()):
         db.rollback()
@@ -87,7 +106,7 @@ def stage(db, model, row_id, owner_id, fields, *, verify_readback=False):
         db.rollback()
         return False
     if model is LegalTemplateVersion:
-        if (current.template_id != parent_id
+        if (parent.template_scope != "custom" or current.template_id != parent_id
                 or (current.storage_owner_user_id or parent.created_by) != owner_id):
             db.rollback()
             return False
@@ -161,6 +180,7 @@ def run_backup(db, *, owner_id=None, automatic=True, limit=25):
     templates = db.execute(select(LegalTemplateVersion.id, LegalTemplate.created_by,
         LegalTemplateVersion.storage_owner_user_id).join(LegalTemplate).where(
         LegalTemplate.template_scope == "custom", LegalTemplateVersion.content_expired_at.is_(None),
+        template_backup_allowed(),
         or_(LegalTemplateVersion.storage_owner_user_id.in_(eligible),
             LegalTemplateVersion.storage_owner_user_id.is_(None) & LegalTemplate.created_by.in_(eligible)),
         LegalTemplateVersion.fallback_created_at.is_not(None),

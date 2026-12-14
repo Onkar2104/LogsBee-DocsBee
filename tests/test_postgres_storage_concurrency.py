@@ -14,10 +14,11 @@ from sqlalchemy.orm import Session
 
 import app.models
 from app.db.base import Base
+from app.models.client_file import ClientFile
 from app.models.document import Document, DocumentShare
 from app.models.document_format_version import DocumentFormatVersion
-from app.models.google_drive import AudioRecording, ContentRetentionNotice
-from app.models.legal_template import LegalTemplate, LegalTemplateVersion
+from app.models.google_drive import AudioRecording, ContentRetentionNotice, GoogleDriveConnection
+from app.models.legal_template import CaseTemplateDetail, LegalTemplate, LegalTemplateVersion, TemplateDriveCleanupJob
 from app.services import content_backup_worker as backup
 from app.services import verified_content_cleanup as cleanup
 from app.services import content_retention_worker as retention
@@ -60,7 +61,8 @@ def pg():
                     "CAST(:schema AS text), CAST(:extension_schema AS text)), true)"
                 ), {"schema": schema, "extension_schema": extension_schema})
             tables = {m.__table__ for m in (Document, DocumentShare, DocumentFormatVersion, AudioRecording,
-                      ContentRetentionNotice, LegalTemplate, LegalTemplateVersion)}
+                      ContentRetentionNotice, GoogleDriveConnection, ClientFile, CaseTemplateDetail,
+                      LegalTemplate, LegalTemplateVersion, TemplateDriveCleanupJob)}
             pending = list(tables)
             while pending:
                 for fk in pending.pop().foreign_keys:

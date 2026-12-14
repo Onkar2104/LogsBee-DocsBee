@@ -6,7 +6,6 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.schemas.client import ClientPagination
 from app.schemas.legal_template import InputValue, TemplatePreviewRequest
-from app.schemas.legal_template_fields import TemplateFieldConfirmation
 from app.services.legal_template_languages import normalize_language
 
 CaseStatus = Literal["pending", "active", "on_hold", "closed"]
@@ -92,12 +91,6 @@ class CaseCreationRequest(CaseCreate):
     def legacy_case_data(self) -> CaseCreate:
         return CaseCreate.model_validate(self.model_dump(
             exclude={"template", "initial_lawyer_ids"}))
-
-
-class CaseTemplateConfirmationRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    case_data: CaseCreationRequest
-    confirmation: TemplateFieldConfirmation
 
 
 class CaseUpdate(CaseFields):

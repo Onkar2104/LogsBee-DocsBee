@@ -139,8 +139,9 @@ class GoogleDriveService:
     def _drive_request(method: str, url: str, token: str, **kwargs) -> httpx.Response:
         headers = kwargs.pop("headers", {})
         headers["Authorization"] = f"Bearer {token}"
+        timeout = kwargs.pop("timeout", 90)
         try:
-            response = GoogleDriveService._http_client().request(method, url, headers=headers, timeout=90, **kwargs)
+            response = GoogleDriveService._http_client().request(method, url, headers=headers, timeout=timeout, **kwargs)
             response.raise_for_status()
             return response
         except httpx.HTTPError as exc:

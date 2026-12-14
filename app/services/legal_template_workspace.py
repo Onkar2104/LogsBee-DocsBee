@@ -3,7 +3,7 @@ import hashlib
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.models.legal_template import LegalTemplateVersion
 from app.repositories.legal_template_repository import LegalTemplateRepository as Repository
@@ -12,7 +12,8 @@ from app.services.legal_template_languages import normalize_language
 from app.services.template_content_storage import TemplateContentStorage
 from app.services.legal_template_placeholders import extract_placeholders, validate_placeholders
 from app.schemas.legal_template_fields import TemplateFieldSchema
-from app.models.client import utc_now
+from app.models.client import ClientCase, utc_now
+from app.models.document import Document
 
 
 class LegalTemplateWorkspace:
@@ -20,9 +21,9 @@ class LegalTemplateWorkspace:
     def save_draft(db, user, template_id, *, language_code, original_content_html,
                    formatted_content_html=None, active_content_variant="original",
                    version_id=None, field_schema=None):
-        """Caller owns commit/rollback. Never modify an activated or reviewed version."""
+        """Caller owns commit/rollback. Allow in-place edits only for unreferenced custom workspace versions."""
         template = Repository.get_managed(db, user, template_id, lock=True)
-        if template.status == "archived":
+        if template.deleted_at is not None or template.status == "archived":
             raise HTTPException(409, "Archived templates cannot be edited.")
         try:
             language = normalize_language(language_code)
@@ -50,22 +51,29 @@ class LegalTemplateWorkspace:
                 LegalTemplateVersion.template_id == template.id,
                 LegalTemplateVersion.id == version_id,
             ).with_for_update().execution_options(populate_existing=True))
-            if version is None:
+            if version is None or version.deleted_at is not None:
                 raise HTTPException(404, "Template version not found.")
             if version.content_expired_at is not None:
                 raise HTTPException(410, "Template content has expired.")
-            if (version.activated_at is not None or version.published_at is not None
-                    or version.review_status != "draft"):
-                raise HTTPException(409, "Create a new draft to edit this version.")
+            if version.published_at is not None or version.review_status != "draft":
+                raise HTTPException(409, "Reviewed versions cannot be edited in place.")
+            if version.activated_at is not None:
+                if template.template_scope != "custom":
+                    raise HTTPException(409, "System versions cannot be edited in place.")
+                referenced_case = db.scalar(select(ClientCase.id).where(
+                    ClientCase.primary_template_version_id == version.id).limit(1))
+                referenced_document = db.scalar(select(Document.id).where(
+                    Document.template_version_id == version.id).limit(1))
+                if referenced_case is not None or referenced_document is not None:
+                    raise HTTPException(409, "This version is used by existing cases or documents. Create Version to preserve their content.")
+                TemplateContentStorage.reopen_for_write(db, template, version)
+                version.activated_at = None
             if version.language_code != language:
                 raise HTTPException(422, "Create a new version for a different language.")
         else:
-            latest = db.scalar(select(func.max(LegalTemplateVersion.version_number)).where(
-                LegalTemplateVersion.template_id == template.id,
-                LegalTemplateVersion.language_code == language))
             version = LegalTemplateVersion(
                 id=uuid4(), template_id=template.id, language_code=language,
-                version_number=(latest or 0) + 1, review_status="draft",
+                version_number=Repository.next_version_number(db, template, language), review_status="draft",
                 storage_owner_user_id=template.created_by)
             db.add(version)
 
@@ -103,13 +111,13 @@ class LegalTemplateWorkspace:
     def create_revision(cls, db, user, template_id, version_id):
         """Copy source content into a new, unactivated workspace draft."""
         template = Repository.get_managed(db, user, template_id, lock=True)
-        if template.status == "archived":
+        if template.deleted_at is not None or template.status == "archived":
             raise HTTPException(409, "Archived templates cannot be edited.")
         source = db.scalar(select(LegalTemplateVersion).where(
             LegalTemplateVersion.template_id == template.id,
             LegalTemplateVersion.id == version_id,
         ))
-        if source is None:
+        if source is None or source.deleted_at is not None:
             raise HTTPException(404, "Template version not found.")
         if source.content_expired_at is not None:
             raise HTTPException(410, "Template content has expired.")
@@ -123,6 +131,7 @@ class LegalTemplateWorkspace:
         existing = db.scalar(select(LegalTemplateVersion).where(
             LegalTemplateVersion.template_id == template.id,
             LegalTemplateVersion.language_code == source.language_code,
+            LegalTemplateVersion.deleted_at.is_(None),
             LegalTemplateVersion.review_status == "draft",
             LegalTemplateVersion.activated_at.is_(None),
             LegalTemplateVersion.published_at.is_(None),

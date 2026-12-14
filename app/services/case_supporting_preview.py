@@ -23,8 +23,8 @@ class CaseSupportingPreview:
         CaseService.require_active(client)
         if case.is_archived:
             raise HTTPException(409, "Restore the case before creating documents.")
-        template = LegalTemplateRepository.get_visible(db, user, template_id)
-        version = LegalTemplateRepository.get_version(db, user, template_id, version_id)
+        template = LegalTemplateRepository.get_visible(db, user, template_id, lock=lock)
+        version = LegalTemplateRepository.get_version(db, user, template_id, version_id, lock=lock)
         entry = resolve_case_template(case.legal_category, case.case_type) if case.legal_category else None
         if (entry is None or template.template_kind != "supporting"
                 or template.legal_category != entry["legal_category"]

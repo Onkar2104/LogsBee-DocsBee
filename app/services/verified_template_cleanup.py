@@ -1,9 +1,9 @@
 """Clear only template HTML whose external copy has been independently verified."""
 import logging
 
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from app.core.config import settings
-from app.models.legal_template import LegalTemplate, LegalTemplateVersion
+from app.models.legal_template import LegalTemplate, LegalTemplateVersion, TemplateDriveCleanupJob
 from app.models.google_drive import GoogleDriveConnection
 from app.services.template_content_storage import TemplateContentStorage
 
@@ -63,6 +63,12 @@ def clear_verified_template(db, version_id, *, dry_run=True):
                         .with_for_update().execution_options(populate_existing=True))
     if (template is None or current is None or not eligible(template, current)
             or state(template, current) != before):
+        db.rollback()
+        return False
+    if db.scalar(select(TemplateDriveCleanupJob.id).where(
+        TemplateDriveCleanupJob.template_id == template_id,
+        or_(TemplateDriveCleanupJob.purge_template.is_(True), TemplateDriveCleanupJob.version_id == version_id)
+    ).limit(1)):
         db.rollback()
         return False
     if dry_run:

@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from app.api.routes import internal_jobs as jobs
 from app.services import content_backup_worker, content_retention_worker
 from app.services import content_retention_notices, reminder_worker, verified_content_cleanup
+from app.services import template_drive_cleanup_queue, template_trash_cleanup
 
 
 FLAGS = {
@@ -104,10 +105,25 @@ def test_trash_dispatch_mocked(context, monkeypatch, apply):
     monkeypatch.setattr(jobs.settings, "trash_cleanup_apply_enabled", apply)
     worker = Mock(return_value={"dry_run": not apply})
     monkeypatch.setattr(jobs.DocumentService, "purge_expired_trash", worker)
+    templates = Mock(return_value={"eligible": 2})
+    drive = Mock(return_value={"due": 1})
+    monkeypatch.setattr(template_trash_cleanup.TemplateTrashCleanup, "run_expired", templates)
+    monkeypatch.setattr(template_drive_cleanup_queue, "run_pending", drive)
     result = jobs.run_job("trash-cleanup", auth)
     assert result["status"] == "finished"
     assert result["result"]["dry_run"] is not apply
-    worker.assert_called_once_with(session.return_value.__enter__.return_value, dry_run=not apply)
+    assert result["result"]["template_cleanup"] == {"eligible": 2}
+    assert result["result"]["template_drive_cleanup"] == {"due": 1}
+    for handler in (worker, templates, drive):
+        handler.assert_called_once_with(session.return_value.__enter__.return_value, dry_run=not apply)
+
+
+def test_trash_worker_reports_an_existing_run(context, monkeypatch):
+    _, lock, session, auth = context
+    monkeypatch.setattr(jobs.settings, FLAGS["trash-cleanup"], True)
+    lock.execute.return_value.scalar.return_value = False
+    assert jobs.run_job("trash-cleanup", auth) == {"status": "already_running", "job": "trash-cleanup"}
+    session.assert_not_called()
 
 
 def test_payment_requires_worker_flag(context, monkeypatch):

@@ -1,7 +1,6 @@
 import logging
 import re
 import uuid
-from html import escape as html_escape
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -11,7 +10,6 @@ from app.models.document_format_version import DocumentFormatVersion
 from app.models.user_settings import UserSettings
 from app.services.document_formatting_service import DocumentFormattingService, sanitize_editor_html
 from app.services.google_drive_service import GoogleDriveService
-from app.services.ai_processing_policy import require_ai_processing_enabled
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
@@ -82,7 +80,7 @@ def export_document_docx(
     safe_html, _ = sanitize_editor_html(content_html)
     try:
         docx_bytes = html_to_docx(
-            f'<h1>{html_escape(document.title)}</h1>{safe_html}',
+            safe_html,
             legal_mode=getattr(document, "formatting_mode", "general") == "legal",
         )
     except Exception as exc:
@@ -121,7 +119,7 @@ def legal_draft_preflight(
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail="Select a valid legal category and document type first.") from exc
     source = DocumentService._with_content(db, document).content
-    if re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img)\b", source, re.IGNORECASE):
+    if re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img|table|thead|tbody|tr|td|th|span)\b", source, re.IGNORECASE):
         source, _images = DocumentFormattingService.prepare_source_with_image_placeholders(source)
     return assess_legal_draft_completeness(source, legal_context)
 
@@ -140,13 +138,6 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         raise HTTPException(status_code=422, detail="Choose either AI drafting or formatting-only mode.")
     if drafting_mode and document_mode == "format":
         document_mode = "draft"
-    formatting_method = payload.get("formatting_method", "quick")
-    if formatting_method not in {"quick", "ai"}:
-        raise HTTPException(422, "Choose AI Format or Quick Format.")
-    if formatting_method == "quick" and document_mode == "draft":
-        raise HTTPException(422, "Quick Format supports presentation-only formatting, not AI document drafting.")
-    if formatting_method == "ai":
-        require_ai_processing_enabled(db, user)
 
     metadata_keys = {"formatting_mode", "jurisdiction", "legal_category", "document_type"}
     template_improvement = document.source_type == "template"
@@ -169,18 +160,14 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        document.formatting_mode = normalized["formatting_mode"]
-        document.jurisdiction = normalized["jurisdiction"]
-        document.legal_category = normalized["legal_category"]
-        document.document_type = normalized["document_type"]
-        db.commit()
-        db.refresh(document)
+        if any(normalized[key] != getattr(document, key) for key in metadata_keys):
+            raise HTTPException(409, "Save document classification settings before AI formatting.")
 
     source = DocumentService._with_content(db, document).content
     source_identity = (document.content, document.title, document.formatting_mode, document.jurisdiction, document.legal_category, document.document_type, document.document_language, document.active_format_version_id)
     original_source = source
     images = {}
-    if re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img)\b", source, re.IGNORECASE):
+    if re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img|table|thead|tbody|tr|td|th|span)\b", source, re.IGNORECASE):
         source, images = DocumentFormattingService.prepare_source_with_image_placeholders(source)
     legal_context = None
     if document.formatting_mode == "legal":
@@ -204,12 +191,9 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         if value.strip():
             clean_legal_draft_details[field] = value.strip()
 
-    if formatting_method == "quick":
-        structured, html = DocumentFormattingService._template_source_fallback(source)
-    elif template_improvement and not DocumentFormattingService.can_apply_template_layout(original_source):
-        safe_original, _ = sanitize_editor_html(original_source)
-        structured, html = ({"blocks": [], "formatting_fallback": True,
-                             "formatting_fallback_reason": "unsupported_source_structure"}, safe_original)
+    if template_improvement and not DocumentFormattingService.can_apply_template_layout(original_source):
+        logger.info("AI formatting rejected before provider call (reason=unsupported_source_structure)")
+        raise HTTPException(422, "This document contains a layout that AI improvement cannot safely process yet. Original content retained.")
     else:
         structured, html = DocumentFormattingService.format_transcript(
             source,
@@ -220,6 +204,7 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
             additional_legal_details=clean_legal_draft_details,
             template_improvement=template_improvement,
         )
+    fallback_reason = structured.get("formatting_fallback_reason")
     formatting_fallback = bool(structured.pop("formatting_fallback", False))
     if template_improvement:
         html, renderer_fallback = DocumentFormattingService.render_template_layout(
@@ -228,6 +213,7 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         if formatting_fallback:
             logger.info("Template document formatting used local layout (category=%s)",
                         structured.get("formatting_fallback_reason") or "provider_fallback")
+        fallback_reason = structured.get("formatting_fallback_reason") or fallback_reason
         # Store the actual resulting visible content, not an unused AI plan.
         _, visible = sanitize_editor_html(html)
         structured = {"blocks": [{"type": "paragraph", "text": visible}]}
@@ -243,59 +229,23 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         _, after = sanitize_editor_html(html)
         if re.sub(r"\s+", " ", before).strip() != re.sub(r"\s+", " ", after).strip():
             raise HTTPException(422, "Improvement changed source wording. Original document retained.")
-    latest = db.query(DocumentFormatVersion).filter(
-        DocumentFormatVersion.document_id == document.id
-    ).order_by(DocumentFormatVersion.version_number.desc()).first()
-    version = DocumentFormatVersion(
-        document_id=document.id,
-        version_number=(latest.version_number + 1) if latest else 1,
-        content_json=structured,
-        content_html=html,
-        legal_metadata={
+    if formatting_fallback:
+        logger.info("AI formatting rejected safely (reason=%s)", fallback_reason or "unknown")
+        if fallback_reason in {"unsupported_source_structure", "nested_unsupported_markup", "source_block_count_mismatch", "complex_source_structure", "source_text_mapping_mismatch", "unsafe_source_markup"}:
+            raise HTTPException(422, "AI could not safely improve this document layout. Original content retained. Try simplifying complex layout or retry formatting.")
+        raise HTTPException(422, "AI could not produce a safe formatting result. Original content retained. Please retry.")
+    return {
+        "id": None,
+        "content_json": structured,
+        "content_html": html,
+        "legal_metadata": {
             "formatting_mode": "legal" if legal_context else "general",
             "drafting_mode": drafting_mode,
             "document_mode": document_mode,
-            "source": (("template_quick_format" if formatting_method == "quick" else
-                        "template_local_format" if formatting_fallback else "template_improvement")
-                       if template_improvement else ("quick_format" if formatting_method == "quick" else
-                                                     "local_format_fallback" if formatting_fallback else "ai_format")),
-            "formatting_method": ("quick" if formatting_method == "quick" else
-                                  "local" if formatting_fallback else "ai"),
+            "source": "template_improvement" if template_improvement else "ai_format",
             **(legal_context or {}),
         },
-        created_by=uuid.UUID(user.id),
-    )
-    db.add(version)
-    db.flush()
-    document.active_format_version_id = version.id
-    document.updated_by = uuid.UUID(user.id)
-    document.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(version)
-    if GoogleDriveService.connection(db, str(document.owner_user_id)):
-        try:
-            remote = GoogleDriveService.upload_formatted_version(db, str(document.owner_user_id), str(document.id), version.version_number, document.title, version.content_html)
-            version.drive_file_id = remote.get("id")
-            version.drive_web_view_link = remote.get("webViewLink")
-            version.backup_status = "backed_up"
-            version.last_backup_at = datetime.now(timezone.utc)
-            db.commit()
-            db.refresh(version)
-        except HTTPException:
-            db.rollback()
-            version = db.query(DocumentFormatVersion).filter(DocumentFormatVersion.id == version.id).first()
-    if version.backup_status == "backed_up" and not version.canonical_content_sha256:
-        _stage_version_content(db, document, version)
-    return {
-        "id": version.id,
-        "version_number": version.version_number,
-        "content_json": version.content_json,
-        "content_html": version.content_html,
-        "legal_metadata": version.legal_metadata,
-        "formatting_method": ("quick" if formatting_method == "quick" else
-                              "local" if formatting_fallback else "ai"),
-        "backup_status": version.backup_status,
-        "created_at": version.created_at,
+        "backup_status": "unsaved",
     }
 
 
@@ -336,19 +286,8 @@ def create_document_version(document_id: uuid.UUID, payload: dict, db: Session =
     document.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(version)
-    if GoogleDriveService.connection(db, str(document.owner_user_id)):
-        try:
-            remote = GoogleDriveService.upload_formatted_version(db, str(document.owner_user_id), str(document.id), version.version_number, document.title, version.content_html)
-            version.drive_file_id = remote.get("id")
-            version.drive_web_view_link = remote.get("webViewLink")
-            version.backup_status = "backed_up"
-            version.last_backup_at = datetime.now(timezone.utc)
-            db.commit()
-        except HTTPException:
-            db.rollback()
-            version = db.query(DocumentFormatVersion).filter(DocumentFormatVersion.id == version.id).first()
-    if version.backup_status == "backed_up" and not version.canonical_content_sha256:
-        _stage_version_content(db, document, version)
+    from app.services.immediate_content_backup import enqueue
+    enqueue(db, DocumentFormatVersion, version.id)
     return {"id": version.id, "version_number": version.version_number, "content_json": version.content_json, "content_html": version.content_html, "legal_metadata": version.legal_metadata, "backup_status": version.backup_status, "created_at": version.created_at}
 
 @router.put("/{document_id}/versions/{version_id}")
@@ -388,26 +327,8 @@ def replace_document_version(document_id: uuid.UUID, version_id: uuid.UUID, payl
     db.commit()
     db.refresh(version)
 
-    if GoogleDriveService.connection(db, str(document.owner_user_id)):
-        try:
-            if version.drive_file_id:
-                remote = GoogleDriveService.update_drive_document(db, str(document.owner_user_id), version.drive_file_id, f"{document.title} - Formatted v{version.version_number}", html)
-            else:
-                remote = GoogleDriveService.upload_formatted_version(db, str(document.owner_user_id), str(document.id), version.version_number, document.title, html)
-            version.drive_file_id = remote.get("id")
-            version.drive_web_view_link = remote.get("webViewLink") or version.drive_web_view_link
-            version.backup_status = "backed_up"
-            version.last_backup_at = datetime.now(timezone.utc)
-            db.commit()
-        except HTTPException:
-            db.rollback()
-            version = db.query(DocumentFormatVersion).filter(
-                DocumentFormatVersion.id == version_id,
-                DocumentFormatVersion.document_id == document.id,
-            ).first()
-    db.refresh(version)
-    if version.backup_status == "backed_up" and not version.canonical_content_sha256:
-        _stage_version_content(db, document, version)
+    from app.services.immediate_content_backup import enqueue
+    enqueue(db, DocumentFormatVersion, version.id)
     return {"id": version.id, "version_number": version.version_number, "content_json": version.content_json, "content_html": version.content_html, "legal_metadata": version.legal_metadata, "backup_status": version.backup_status, "created_at": version.created_at, "updated_at": version.updated_at}
 
 @router.post("/{document_id}/versions/{version_id}/backup")

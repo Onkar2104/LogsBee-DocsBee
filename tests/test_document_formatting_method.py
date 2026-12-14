@@ -3,10 +3,9 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 from app.api.routes import documents
-from app.services.document_formatting_service import DocumentFormattingService
 
 
-def test_document_format_defaults_to_quick_without_gemini(monkeypatch):
+def test_document_format_returns_unsaved_ai_draft_without_account_preference(monkeypatch):
     user_id = uuid4()
     document = SimpleNamespace(
         id=uuid4(), account_id=uuid4(), is_deleted=False, source_type="document",
@@ -20,7 +19,8 @@ def test_document_format_defaults_to_quick_without_gemini(monkeypatch):
     monkeypatch.setattr(documents.DocumentService, "_can_manage", Mock(return_value=True))
     monkeypatch.setattr(documents.DocumentService, "_with_content", Mock(return_value=document))
     monkeypatch.setattr(documents, "_lock_document_for_version_write", Mock(return_value=document))
-    monkeypatch.setattr(documents.DocumentFormattingService, "format_transcript", Mock(side_effect=AssertionError("Quick Format must not call Gemini")))
+    formatter = Mock(return_value=({"blocks": []}, "<p>Original wording.</p>"))
+    monkeypatch.setattr(documents.DocumentFormattingService, "format_transcript", formatter)
     monkeypatch.setattr(documents.GoogleDriveService, "connection", Mock(return_value=None))
 
     db = Mock()
@@ -33,8 +33,10 @@ def test_document_format_defaults_to_quick_without_gemini(monkeypatch):
     query.first.return_value = None
 
     result = documents.format_document(document.id, {}, db=db, user=user)
-
-    assert result["formatting_method"] == "quick"
-    assert result["content_html"]
-    assert result["legal_metadata"]["source"] == "quick_format"
-
+    formatter.assert_called_once()
+    assert result["id"] is None
+    assert result["backup_status"] == "unsaved"
+    assert result["content_html"] == "<p>Original wording.</p>"
+    assert result["legal_metadata"]["source"] == "ai_format"
+    db.add.assert_not_called()
+    db.commit.assert_not_called()

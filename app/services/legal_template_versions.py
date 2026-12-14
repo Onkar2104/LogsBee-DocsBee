@@ -43,7 +43,7 @@ class LegalTemplateVersions:
     @staticmethod
     def _active_managed(db, user, template_id):
         template = Repository.get_managed(db, user, template_id, lock=True)
-        if template.status == "archived":
+        if template.deleted_at is not None or template.status == "archived":
             raise HTTPException(409, "Archived templates cannot be edited.")
         return template
 
@@ -62,11 +62,8 @@ class LegalTemplateVersions:
         # Serialize version allocation using the parent template lock.
         template = cls._active_managed(db, user, template_id)
         language, schema = cls._validated(data)
-        latest = db.scalar(select(func.max(LegalTemplateVersion.version_number)).where(
-            LegalTemplateVersion.template_id == template.id,
-            LegalTemplateVersion.language_code == language))
         version = LegalTemplateVersion(
-            id=uuid4(), template_id=template.id, version_number=(latest or 0) + 1,
+            id=uuid4(), template_id=template.id, version_number=Repository.next_version_number(db, template, language),
             language_code=language, content_html=data.content_html,
             field_schema=schema, review_status="draft", storage_owner_user_id=template.created_by)
         db.add(version)
@@ -80,7 +77,7 @@ class LegalTemplateVersions:
             LegalTemplateVersion.template_id == template.id,
             LegalTemplateVersion.id == version_id
         ).with_for_update().execution_options(populate_existing=True))
-        if version is None:
+        if version is None or version.deleted_at is not None:
             raise HTTPException(404, "Template version not found.")
         if version.content_expired_at is not None:
             raise HTTPException(410, "Template content has expired.")

@@ -29,16 +29,12 @@ def test_invalid_source_never_calls_provider(monkeypatch, html):
     provider.assert_not_called()
 
 
-def test_complex_template_structure_skips_gemini_and_keeps_local_html(monkeypatch):
-    html = "<p>Opening</p><ol><li>1. First clause</li><li>2. Second clause</li></ol>"
-    provider = Mock()
+def test_complex_template_structure_calls_ai(monkeypatch):
+    html = "<p>Opening</p><ol><li>First clause</li></ol>"
+    provider = Mock(return_value=({"blocks": [{"type": "paragraph", "text": "Opening"}, {"type": "paragraph", "text": "First clause"}]}, html))
     monkeypatch.setattr(DocumentFormattingService, "format_transcript", provider)
-
-    formatted, local = format_template_content(html)
-
-    assert local is True
-    assert formatted == html
-    provider.assert_not_called()
+    assert format_template_content(html) == (html, False)
+    provider.assert_called_once()
 
 
 @pytest.mark.parametrize("output", ["<p>Name: John</p>", "<p>Address:</p>", "<script>Name:</script>"])
@@ -70,7 +66,7 @@ def test_permission_failure(monkeypatch, status):
 
 
 def test_archived_template(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="archived")))
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="archived", deleted_at=None)))
     formatter = Mock()
     monkeypatch.setattr(routes, "format_template_content", formatter)
     with pytest.raises(HTTPException) as exc:
@@ -80,52 +76,49 @@ def test_archived_template(monkeypatch):
 
 
 def test_format_route_does_not_persist(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft")))
-    db = Mock()
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft", deleted_at=None)))
+    db, user = Mock(), Mock()
     def format_content(html, method, **_kwargs):
+
         db.rollback.assert_called_once()
+        assert method == "ai"
         return html, False
     monkeypatch.setattr(routes, "format_template_content", format_content)
     html = "<p>Name:</p>"
-    assert routes.format_template(uuid4(), TemplateFormatRequest(original_content_html=html), db=db, user=Mock()) == {
-        "formatted_content_html": html, "formatting_method": "quick"}
+    assert routes.format_template(uuid4(), TemplateFormatRequest(original_content_html=html), db=db, user=user) == {
+        "formatted_content_html": html, "formatting_method": "ai"}
     db.commit.assert_not_called()
     db.add.assert_not_called()
 
 
-def test_format_route_marks_deterministic_fallback(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft")))
-    monkeypatch.setattr(routes, "format_template_content", Mock(return_value=("<p>Name:</p>", True)))
-    result = routes.format_template(uuid4(), TemplateFormatRequest(original_content_html="<p>Name:</p>"),
-                                    db=Mock(), user=Mock())
-    assert result == {"formatted_content_html": "<p>Name:</p>", "formatting_method": "quick"}
+def test_format_route_rejects_deterministic_fallback(monkeypatch):
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft", deleted_at=None)))
+    formatter = Mock(return_value=("<p>Name:</p>", True))
+    monkeypatch.setattr(routes, "format_template_content", formatter)
+    db, user = Mock(), Mock()
+    with pytest.raises(HTTPException) as exc:
+        routes.format_template(uuid4(), TemplateFormatRequest(original_content_html="<p>Name:</p>"),
+                               db=db, user=user)
+    assert exc.value.status_code == 422
+
+    formatter.assert_called_once_with("<p>Name:</p>", "ai", db=db, user=user)
+    db.commit.assert_not_called()
+    db.add.assert_not_called()
 
 
-def test_quick_format_is_local_and_does_not_call_provider(monkeypatch):
+def test_non_ai_format_is_rejected(monkeypatch):
     provider = Mock()
     monkeypatch.setattr(DocumentFormattingService, "format_transcript", provider)
-    result, fallback = format_template_content("<p>Name:</p>")
-    assert result == "<p>Name:</p>"
-    assert fallback is True  # source is kept unchanged when no safe layout change is available
-    provider.assert_not_called()
-
-
-def test_ai_format_requires_organization_consent(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft")))
-    gate = Mock(side_effect=HTTPException(403, "consent disabled"))
-    monkeypatch.setattr(routes, "require_ai_processing_enabled", gate)
-    formatter = Mock()
-    monkeypatch.setattr(routes, "format_template_content", formatter)
     with pytest.raises(HTTPException) as exc:
-        routes.format_template(uuid4(), TemplateFormatRequest(original_content_html="<p>Name:</p>", formatting_method="ai"), db=Mock(), user=Mock())
-    assert exc.value.status_code == 403
-    formatter.assert_not_called()
+        format_template_content("<p>Name:</p>", "quick")
+    assert exc.value.status_code == 422
+    provider.assert_not_called()
+    with pytest.raises(ValueError):
+        TemplateFormatRequest(original_content_html="<p>Name:</p>", formatting_method="quick")
 
 
-def test_ai_format_runs_when_organization_consent_is_enabled(monkeypatch):
-    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft")))
-    gate = Mock(return_value=uuid4())
-    monkeypatch.setattr(routes, "require_ai_processing_enabled", gate)
+def test_ai_format_runs_without_organization_preference(monkeypatch):
+    monkeypatch.setattr(routes.Repository, "get_managed", Mock(return_value=SimpleNamespace(status="draft", deleted_at=None)))
     formatted = "<h1>Name:</h1>"
     formatter = Mock(return_value=(formatted, False))
     monkeypatch.setattr(routes, "format_template_content", formatter)
@@ -133,7 +126,7 @@ def test_ai_format_runs_when_organization_consent_is_enabled(monkeypatch):
     result = routes.format_template(
         uuid4(), TemplateFormatRequest(original_content_html="<p>Name:</p>", formatting_method="ai"),
         db=db, user=user)
-    gate.assert_called_once_with(db, user)
+
     formatter.assert_called_once()
     assert result == {"formatted_content_html": formatted, "formatting_method": "ai"}
 

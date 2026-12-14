@@ -13,13 +13,14 @@ from alembic.script import ScriptDirectory
 from pathlib import Path
 
 from app.db.base import Base
-from app.models import LegalTemplate, LegalTemplateVersion, CaseTemplateDetail
+from app.models import LegalTemplate, LegalTemplateVersion, CaseTemplateDetail, TemplateDriveCleanupJob
 from app.models.client import Client, ClientCase
 from app.models.document import Document
 
 
 def test_template_models_registered():
-    assert {"legal_templates", "legal_template_versions", "case_template_details"} <= set(Base.metadata.tables)
+    assert {"legal_templates", "legal_template_versions", "case_template_details",
+            "template_drive_cleanup_queue"} <= set(Base.metadata.tables)
 
 
 def test_existing_records_have_compatible_defaults():
@@ -30,7 +31,8 @@ def test_existing_records_have_compatible_defaults():
 
 
 def test_postgresql_ddl_compiles():
-    for model in (LegalTemplate, LegalTemplateVersion, CaseTemplateDetail, Client, ClientCase, Document):
+    for model in (LegalTemplate, LegalTemplateVersion, CaseTemplateDetail, TemplateDriveCleanupJob,
+                  Client, ClientCase, Document):
         assert str(CreateTable(model.__table__).compile(dialect=postgresql.dialect()))
 
 
@@ -96,6 +98,11 @@ def test_migrated_schema(migrated_connection):
     assert {"ix_template_account_scope_created", "ix_template_category_type_kind", "ix_templates_name_trgm", "ix_templates_category_trgm", "ix_templates_case_type_trgm"} <= {i["name"] for i in inspector.get_indexes("legal_templates")}
     assert "ix_template_published_language_version" in {i["name"] for i in inspector.get_indexes("legal_template_versions")}
     assert "published_at" in {c["name"] for c in inspector.get_columns("legal_template_versions")}
+    queue = "template_drive_cleanup_queue"
+    assert {"started_at", "remote_deleted_at", "purge_template"} <= {
+        column["name"] for column in inspector.get_columns(queue)}
+    assert {"legal_templates", "legal_template_versions"} == {
+        fk["referred_table"] for fk in inspector.get_foreign_keys(queue)}
 
 
 def test_duplicate_system_primary_rejected(migrated_connection):

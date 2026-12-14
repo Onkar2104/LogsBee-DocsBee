@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator, model_validator
 
 from app.schemas.client import ClientPagination
-from app.schemas.legal_template_fields import TemplateField, TemplateFieldInsertion, TemplateFieldSchema
+from app.schemas.legal_template_fields import TemplateField, TemplateFieldSchema
 from app.services.legal_template_languages import normalize_language
 from app.services.legal_template_placeholders import validate_placeholders
 
@@ -143,43 +143,14 @@ class TemplateWorkspaceSave(TemplateRequest):
         return self
 
 
-class WorkspaceFieldDetectionRequest(TemplateRequest):
-    version_id: UUID
-    language_code: Language = "en"
-    source_html: str = Field(min_length=1, max_length=200000)
-
-    @field_validator("language_code")
-    @classmethod
-    def language(cls, value):
-        return normalize_language(value)
-
-
-class WorkspaceFieldConfirmationRequest(TemplateRequest):
-    version_id: UUID
-    source_html: str = Field(min_length=1, max_length=200000)
-    source_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-    field_schema: TemplateFieldSchema
-    insertions: list[TemplateFieldInsertion] = Field(default_factory=list, max_length=1000)
-    confirm_no_fields: bool = False
-
-    @model_validator(mode="after")
-    def check_confirmation(self):
-        if not self.field_schema.fields and not self.confirm_no_fields:
-            raise ValueError("Explicit no-fields confirmation is required.")
-        if self.field_schema.fields and self.confirm_no_fields:
-            raise ValueError("No-fields confirmation cannot include fields.")
-        if bool(self.field_schema.fields) != bool(self.insertions):
-            raise ValueError("Every configured field must have an insertion.")
-        return self
-
 class TemplateFormatRequest(TemplateRequest):
     original_content_html: str = Field(min_length=1, max_length=200000)
-    formatting_method: Literal["quick", "ai"] = "quick"
+    formatting_method: Literal["ai"] = "ai"
 
 
 class TemplateFormatResponse(BaseModel):
     formatted_content_html: str
-    formatting_method: Literal["ai", "quick", "local"] = "quick"
+    formatting_method: Literal["ai"] = "ai"
 
 
 class TemplateWorkspaceResult(BaseModel):
