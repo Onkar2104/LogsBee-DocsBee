@@ -8,7 +8,7 @@ cffi==2.1.1
 charset-normalizer==3.5.2
 click==8.5.0
 colorama==0.4.6
-cryptography==46.0.7
+cryptography==50.0.2
 dnspython==2.9.2
 email-validator==2.4.0
 fastapi==0.128.8
@@ -19,6 +19,7 @@ httpcore2==2.16.0
 httptools==0.9.0
 httpx==0.28.1
 httpx2==2.16.0
+PyJWT==2.15.1
 idna==3.20
 Jinja2==3.1.6
 lxml==6.1.3

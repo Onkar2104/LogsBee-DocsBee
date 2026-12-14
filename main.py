@@ -25,6 +25,7 @@ from app.models.google_drive import AudioRecording, GoogleDriveConnection, Googl
 from app.models.user_preferences import UserPreferences
 from app.models.user_settings import UserSettings
 from app.core.config import settings
+from app.core.external_email_client import close_external_email_client, start_email_delivery
 
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,10 @@ async def stop_trash_cleanup():
 @app.on_event("shutdown")
 def close_identity_connections():
     logsbee_client.close()
+
+
+app.add_event_handler("startup", start_email_delivery)
+app.add_event_handler("shutdown", close_external_email_client)
 
 
 app.add_middleware(

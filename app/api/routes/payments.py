@@ -295,8 +295,9 @@ def download_receipt(receipt_id: UUID, db: Session = Depends(get_db), user=Depen
 
 
 from pydantic import BaseModel, ConfigDict, EmailStr
+from typing import Literal
 from app.models.receipt_email import ReceiptEmailAttempt
-from app.services.payment_email import send_receipt_email, receipt_email_ready
+from app.services.email_delivery_router import send_receipt_email, receipt_email_ready
 from app.core.config import settings
 
 class ReceiptSendRequest(BaseModel):
@@ -305,10 +306,31 @@ class ReceiptSendRequest(BaseModel):
     request_key: UUID
     confirm_resend: bool = False
 
+
+class ReceiptEmailAttemptResponse(BaseModel):
+    id: UUID
+    recipient: EmailStr
+    status: Literal["pending", "accepted", "uncertain"]
+    created_at: datetime
+
+
+class EmailHistoryPagination(BaseModel):
+    page: int
+    total_pages: int
+    has_next: bool
+
+
+class ReceiptEmailHistoryResponse(BaseModel):
+    recipient: str | None
+    enabled: bool
+    items: list[ReceiptEmailAttemptResponse]
+    pagination: EmailHistoryPagination
+
+
 def email_attempt_result(row):
     return {"id":row.id,"recipient":row.recipient,"status":row.status,"created_at":row.created_at}
 
-@router.get("/payments/receipts/{receipt_id}/email-history")
+@router.get("/payments/receipts/{receipt_id}/email-history", response_model=ReceiptEmailHistoryResponse)
 def receipt_email_history(receipt_id: UUID, page: int = Query(1,ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     receipt = PaymentReceiptService.get(db,user,receipt_id)
     client = db.query(Client).filter_by(account_id=receipt.account_id,id=receipt.client_id).one()
@@ -318,7 +340,12 @@ def receipt_email_history(receipt_id: UUID, page: int = Query(1,ge=1), db: Sessi
         "items":[email_attempt_result(x) for x in q.order_by(ReceiptEmailAttempt.created_at.desc(),ReceiptEmailAttempt.id.desc()).offset((page-1)*10).limit(10).all()],
         "pagination":{"page":page,"total_pages":(total+9)//10,"has_next":page*10<total}}
 
-@router.post("/payments/receipts/{receipt_id}/send")
+@router.post(
+    "/payments/receipts/{receipt_id}/send",
+    response_model=ReceiptEmailAttemptResponse,
+    summary="Submit a payment receipt email",
+    description="Acceptance means the configured transport accepted the PDF receipt for delivery.",
+)
 def send_receipt(receipt_id: UUID, data: ReceiptSendRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
     account_id,actor = PaymentAccessService.require_admin(user,"payments.receipts.send")
     receipt = PaymentReceiptService.get(db,user,receipt_id)
@@ -341,12 +368,14 @@ def send_receipt(receipt_id: UUID, data: ReceiptSendRequest, db: Session = Depen
     if previous and not data.confirm_resend:
         raise HTTPException(409,"Confirm resend; previous delivery may have succeeded.")
     pdf = render_receipt(receipt)
+    receipt_number = receipt.receipt_number
     row = ReceiptEmailAttempt(account_id=account_id,receipt_id=receipt.id,actor_id=actor,request_key=data.request_key,recipient=str(data.recipient),status="pending")
     db.add(row)
+    db.flush()
+    attempt_id = row.id
     db.commit()
-    db.refresh(row)
     try:
-        send_receipt_email(row.recipient,receipt.receipt_number,pdf)
+        send_receipt_email(str(data.recipient), receipt_number, pdf, attempt_id=attempt_id)
         row.status = "accepted"
     except Exception:
         row.status = "uncertain"
@@ -465,7 +494,6 @@ def update_reminder_settings(data: ReminderSettingsRequest,db: Session = Depends
     return reminder_settings_response(db,account_id)
 
 
-from typing import Literal
 from app.models.reminder_consent import ReminderConsent
 from app.services.reminder_consent import registered_recipient, consent_state
 
@@ -513,7 +541,7 @@ def client_consent_history(client_id: UUID,page: int=Query(1,ge=1),db: Session=D
 
 
 from app.models.reminder_delivery import ReminderDelivery
-from app.services.payment_email import reminder_email_ready, send_payment_reminder
+from app.services.email_delivery_router import reminder_email_ready, send_payment_reminder
 from app.services.payment_reminder_template import build_payment_reminder
 
 from app.services.payment_whatsapp import reminder_whatsapp_ready, send_whatsapp_reminder
@@ -552,7 +580,17 @@ def preview_email_reminder(data: ManualReminderRequest, db: Session=Depends(get_
     existing = db.query(ReminderDelivery).filter_by(account_id=account_id,event_key=key).first()
     return {**message,"recipient":state["recipient"],"existing_status":existing.status if existing else None}
 
-@router.post("/payments/reminders/email")
+class ReminderEmailAttemptResponse(BaseModel):
+    id: UUID
+    status: Literal["pending", "accepted", "uncertain", "cancelled"]
+
+
+@router.post(
+    "/payments/reminders/email",
+    response_model=ReminderEmailAttemptResponse,
+    summary="Submit a consented payment reminder email",
+    description="Acceptance means the configured transport accepted the reminder for delivery.",
+)
 def manual_email_reminder(data: ManualReminderRequest,db: Session=Depends(get_db),user=Depends(get_current_user)):
     return deliver_manual_reminder(data,db,user,"email")
 
@@ -597,7 +635,8 @@ def deliver_manual_reminder(data,db,user,channel):
         stage = "overdue" if row["due_date"]<today else "today" if row["due_date"]==today else "upcoming"
         try:
             if channel == "email":
-                send(attempt.recipient,row["due_date"],row["outstanding"],stage,organization=user.account.name)
+                send(attempt.recipient, row["due_date"], row["outstanding"], stage,
+                     organization=user.account.name, attempt_id=attempt.id, send_day=today)
             else:
                 send(attempt.recipient,row["due_date"],row["outstanding"],stage)
             attempt.status="accepted"
