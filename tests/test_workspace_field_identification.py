@@ -1,6 +1,7 @@
 """Automatic AI template preparation regression tests."""
 from hashlib import sha256
 from contextlib import nullcontext
+from time import monotonic
 from uuid import uuid4
 from types import SimpleNamespace
 import pytest
@@ -35,8 +36,9 @@ def test_automatic_ai_preparation_persists_and_reuses_fields(monkeypatch, suppor
                             staticmethod(lambda *args, **kwargs: (template, version)))
     monkeypatch.setattr(module.TemplateContentStorage, "reopen_for_write", lambda *args: None)
     monkeypatch.setattr(module, "enqueue", lambda *args: backups.append(args))
-    def analyze(source, language, *, single_attempt):
+    def analyze(source, language, *, single_attempt, deadline):
         calls.append((source, language, single_attempt))
+        assert 0 < deadline - monotonic() <= 30
         result = compile_analysis(source, {
             "field_schema": {"schema_version": 1, "fields": [{
                 "key": "details.full_name", "label": "Name", "field_type": "text",
@@ -79,5 +81,22 @@ def test_ai_failure_leaves_template_pending_without_local_fallback(monkeypatch, 
     assert version.analysis_status == "pending"
     assert version.content_html == version.original_content_html
     assert version.analyzed_at is None
+
+
+def test_predeclared_repeated_placeholders_stay_available_without_provider_calls(monkeypatch):
+    from app.services import case_template_analysis as module
+
+    template, version = _preparation_context()
+    version.original_content_html = "<p>{{client.full_name}} appears twice: {{client.full_name}}</p>"
+    version.field_schema = {"schema_version": 1, "fields": [{
+        "key": "client.full_name", "label": "Name", "field_type": "text"}]}
+    monkeypatch.setattr(CaseTemplateAnalysis, "_analysis_lock", staticmethod(lambda *_: nullcontext()))
+    monkeypatch.setattr(module, "analyze_template", lambda *args, **kwargs: pytest.fail("Unexpected provider call"))
+    monkeypatch.setattr(module.TemplateContentStorage, "reopen_for_write", lambda *args: None)
+    monkeypatch.setattr(module, "enqueue", lambda *args: None)
+    db = SimpleNamespace(rollback=lambda: None, commit=lambda: None)
+    assert CaseTemplateAnalysis._prepare(db, None, lambda *args, **kwargs: (template, version))["status"] == "completed"
+    assert version.content_html == version.original_content_html
+    assert version.content_html.count("{{client.full_name}}") == 2
 
 

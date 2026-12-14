@@ -18,6 +18,7 @@ def source_text(html: str) -> str:
         elif part.split(" ", 1)[0].rstrip(">") in {
             "<p", "</p", "<h1", "</h1", "<h2", "</h2", "<h3", "</h3",
             "<li", "</li", "<br", "<br/", "<blockquote", "</blockquote",
+            "</caption", "</th", "</td", "</tr",
         }:
             parts.append("\n")
     return "".join(parts).strip()

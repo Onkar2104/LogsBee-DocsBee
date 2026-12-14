@@ -9,7 +9,8 @@ TOKEN = re.compile(r"\{\{([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)\}\}")
 
 
 def safe_start_tag(tag, attrs):
-    allowed = {"h1", "h2", "h3", "p", "strong", "em", "ol", "ul", "li", "br", "u", "s", "blockquote"}
+    allowed = {"h1", "h2", "h3", "p", "strong", "em", "ol", "ul", "li", "br", "u", "s", "blockquote",
+               "table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td"}
     if tag not in allowed:
         raise ValueError("Unsupported template HTML")
     seen = set()
@@ -18,12 +19,16 @@ def safe_start_tag(tag, attrs):
         if key in seen or value is None:
             raise ValueError("Unsupported template attribute")
         seen.add(key)
-        if key == "style" and tag in {"p", "h1", "h2", "h3"}:
+        if key == "style" and tag in {"p", "h1", "h2", "h3", "th", "td"}:
             match = re.fullmatch(r"text-align\s*:\s*(left|center|right|justify)\s*;?", value.strip())
             if not match:
                 raise ValueError("Unsupported template style")
             value = "text-align: " + match.group(1)
         elif key == "start" and tag == "ol" and re.fullmatch(r"[1-9][0-9]{0,5}", value):
+            pass
+        elif key in {"colspan", "rowspan"} and tag in {"th", "td"} and re.fullmatch(r"[1-9][0-9]{0,2}", value):
+            pass
+        elif key == "scope" and tag == "th" and value in {"row", "col", "rowgroup", "colgroup"}:
             pass
         else:
             raise ValueError("Unsupported template attribute")
@@ -32,8 +37,6 @@ def safe_start_tag(tag, attrs):
 
 
 class _PlaceholderParser(HTMLParser):
-    allowed = {"h1", "h2", "h3", "p", "strong", "em", "ol", "ul", "li", "br"}
-
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.keys = []

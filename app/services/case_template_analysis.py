@@ -1,5 +1,6 @@
 """Prepare reusable template fields in a dedicated request, never a case write."""
 import hashlib
+import time
 from contextlib import contextmanager
 
 from fastapi import HTTPException
@@ -12,7 +13,7 @@ from app.services.case_service import CaseService
 from app.services.client_service import ClientService
 from app.services.case_template_selection import CaseTemplateSelectionService
 from app.services.legal_case_template_catalog import resolve_case_template
-from app.services.legal_template_analysis import analyze_template
+from app.services.legal_template_analysis import CASE_ANALYSIS_BUDGET_SECONDS, analyze_template
 from app.services.legal_template_placeholders import extract_placeholders, validate_placeholders
 from app.services.template_content_storage import TemplateContentStorage
 from app.services.immediate_content_backup import enqueue
@@ -123,6 +124,7 @@ class CaseTemplateAnalysis:
     @classmethod
     def _prepare(cls, db, user, load, *, method="ai"):
         """Own transaction boundaries; never call from atomic case creation."""
+        deadline = time.monotonic() + CASE_ANALYSIS_BUDGET_SECONDS
         try:
             template, version = load()
             template_id, version_id = template.id, version.id
@@ -171,7 +173,7 @@ class CaseTemplateAnalysis:
                 if declared_result is not None:
                     result = declared_result
                 else:
-                    result = analyze_template(source, language, single_attempt=True)
+                    result = analyze_template(source, language, single_attempt=True, deadline=deadline)
                 if result["analysis_content_hash"] != digest:
                     raise ValueError("Analysis hash mismatch.")
                 validate_placeholders(result["content_html"], result["field_schema"])
