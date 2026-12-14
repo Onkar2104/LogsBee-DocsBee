@@ -19,7 +19,7 @@ from app.schemas.legal_template_fields import PROFILE_FIELDS, CASE_FIELDS
 from app.services.document_formatting_service import GEMINI_MODEL
 from app.services.legal_template_languages import normalize_language
 from app.services.legal_template_analysis_validation import (
-    FIELD_ALIASES, AnalysisPlan, _compile_analysis, parse_source,
+    FIELD_ALIASES, AnalysisPlan, OffsetLocationError, _compile_analysis, parse_source,
 )
 
 
@@ -196,6 +196,8 @@ VALIDATION_REASONS = {
     "Insertion splits an HTML character reference.",
     "Invalid insertion reference.",
     "Invalid insertion offset.",
+    "Insertion splits a word or blank marker.",
+    "AI text replacement is not permitted.",
     "Overlapping insertion locations.",
     "Provider truncated the field plan.",
     "Provider did not complete the response.",
@@ -223,6 +225,9 @@ def _correction_payload(payload, stage, reason, exception, raw):
             feedback["previous_plan"] = raw
             previous_keys = {FIELD_ALIASES.get(field.key, field.key) for field in plan.field_schema.fields}
     feedback["hint"] = "Use valid zero-based node indices and Unicode offsets. Keep party roles distinct."
+    if isinstance(exception, OffsetLocationError):
+        feedback["location"] = exception.location
+        feedback["hint"] += " Correct the specified insertion indices; distinct facts require distinct valid positions. Do not split words or blank markers."
     contents = payload["contents"][0]
     return {**payload, "contents": [{**contents, "parts": [
         *contents["parts"], {"text": json.dumps(feedback, ensure_ascii=False)},
@@ -280,7 +285,7 @@ async def _run_analysis(source, payload, models, deadline, *, case_preparation):
                 raw = json.loads("".join(part.get("text", "") for part in content if not part.get("thought")))
                 stage = "compile_plan"
                 with measure_operation("gemini_compile"):
-                    result = _compile_analysis(source, raw, include_insertions=True)
+                    result = _compile_analysis(source, raw, include_insertions=True, strict_ai_offsets=True)
                     keys = {field["key"] for field in result["field_schema"]["fields"]}
                     if not previous_keys <= keys:
                         raise ValueError("Correction omitted a previously identified field.")
@@ -306,6 +311,8 @@ async def _run_analysis(source, payload, models, deadline, *, case_preparation):
                 plan_error = stage in ("json_plan", "compile_plan")
                 reason = (str(exc) if isinstance(exc, ValueError) and not isinstance(exc, ValidationError)
                           and str(exc) in VALIDATION_REASONS else type(exc).__name__)
+                if isinstance(exc, OffsetLocationError):
+                    logger.warning("Template insertion coordinates: %s", exc.location)
                 failure = (502, PLAN_FAILURE if plan_error else PROVIDER_FAILURE)
                 if plan_error and not correction_used:
                     correction, keys = _correction_payload(payload, stage, reason, exc, raw)
