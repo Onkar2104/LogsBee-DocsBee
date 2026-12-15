@@ -82,3 +82,14 @@ The feature does not run formatting automatically when a document is saved. A fo
 ## Environment configuration
 
 Use the `env/` directory. Copy `env/.env.example` to `env/.env` and `env/.env.cron.example` to `env/.env.cron`; populate private values locally. For isolated production configuration use `env/.env.production.example` as a reference and select `env/.env.production` explicitly. Never commit real environment files. Legacy root-level .env and .env.cron files remain supported when the corresponding env/ file is absent. See DEPLOYMENT.md and CRON_DEPLOYMENT.md.
+
+## Payment email delivery
+
+`EMAIL_DELIVERY_MODE=internal` uses the existing SMTP or Mailjet configuration. With `external`, the manual and scheduled email reminders and PDF receipts use the centralized queue. Existing payment flags, consent, preferences and delivery claims still apply. An `accepted` attempt means the selected transport accepted the email for delivery. Receipts have a 256 KiB PDF limit in external mode, and queued reminders expire at the end of their eligible send day in India time.
+
+1. Start the centralized API on port 8090 and its worker using the email service README. Choose mock delivery or local Mailpit for isolated tests.
+2. Register a dedicated `docsbee-backend` identity with issuer `docsbee-backend`, product `docsbee`, default audience `logsbee-email-service` and only `email:send`. Use a separate key ID and private PEM from the identity backend. Mount the PEM outside the checkout with access restricted to the process.
+3. Configure the variables in `env/.env.example`, using the production profile's HTTPS URL in production. Explicitly opt into loopback HTTP only during local tests. Run identity on port 8000 and start DocsBee from its own virtual environment with `python -m uvicorn main:app --host 127.0.0.1 --port 8080`.
+4. Send a receipt or consented reminder from disposable records and verify the queued message in the local worker or sink. Use `python -m pytest -q tests/test_external_email_client.py tests/test_reminder_schedule.py` for provider-free tests.
+
+The HTTP-triggered reminder job uses the API process settings. A standalone reminder job can inherit the application environment or receive explicit overrides in its CRON profile. Use the existing status ledger to review uncertain submissions and use the existing explicit resend flow for receipts. For manual rollback, restore `EMAIL_DELIVERY_MODE=internal` with the existing provider credentials and restart each email-sending process. Review pending centralized work during the switch.
