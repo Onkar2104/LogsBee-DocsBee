@@ -42,13 +42,13 @@ class LegalTemplatePublication:
             template = Repository.get_managed(db, user, template_id, lock=True)
         if template is None:
             raise HTTPException(404, "Template not found.")
-        if template.status == "archived":
+        if template.deleted_at is not None or template.status == "archived":
             raise HTTPException(409, "Archived template cannot be reviewed.")
         version = db.scalar(select(LegalTemplateVersion).where(
             LegalTemplateVersion.template_id == template.id,
             LegalTemplateVersion.id == version_id
         ).with_for_update().execution_options(populate_existing=True))
-        if version is None:
+        if version is None or version.deleted_at is not None:
             raise HTTPException(404, "Template version not found.")
         if version.content_expired_at is not None:
             raise HTTPException(410, "Template content has expired.")

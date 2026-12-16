@@ -5,19 +5,37 @@ import secrets
 
 from fastapi import HTTPException
 
+from app.core.performance import measure, measure_operation, request_cache_get, request_cache_has, request_cache_set
 from app.services.google_drive_service import GoogleDriveService, DRIVE_API, UPLOAD_API
 
 
 class DriveContentStorage:
     @staticmethod
+    @measure("content_encoding")
+    def _encode(payload):
+        return json.dumps(payload, ensure_ascii=False, allow_nan=False,
+                          separators=(",", ":")).encode("utf-8")
+
+    @staticmethod
+    @measure("content_checksum")
+    def _checksum(data):
+        return hashlib.sha256(data).hexdigest()
+
+    @staticmethod
+    @measure("content_decoding")
+    def _decode(data):
+        return json.loads(data.decode("utf-8"))
+
+    @staticmethod
+    @measure("drive_upload")
     def upload(db, owner_id, resource_id, payload, *, folder_id=None):
         connection = GoogleDriveService.connection(db, str(owner_id))
         if connection is None:
             raise HTTPException(409, "Connect Google Drive before backing up content.")
         token = GoogleDriveService._access_token(db, connection)
         folder_id = folder_id or GoogleDriveService._documents_folder(db, connection, token)
-        data = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
-        digest = hashlib.sha256(data).hexdigest()
+        data = DriveContentStorage._encode(payload)
+        digest = DriveContentStorage._checksum(data)
         def escape_query(value):
             return str(value).replace("\\", "\\\\").replace("'", "\\'")
         query = (
@@ -30,7 +48,8 @@ class DriveContentStorage:
             params = {"q": query, "fields": "nextPageToken,files(id,size,md5Checksum)", "pageSize": 100}
             if page_token:
                 params["pageToken"] = page_token
-            page = GoogleDriveService._drive_request("GET", f"{DRIVE_API}/files", token, params=params).json()
+            with measure_operation("drive_file_search"):
+                page = GoogleDriveService._drive_request("GET", f"{DRIVE_API}/files", token, params=params).json()
             for candidate in page.get("files", []):
                 if (candidate.get("id") and str(candidate.get("size")) == str(len(data))
                         and candidate.get("md5Checksum") == hashlib.md5(data).hexdigest()):
@@ -61,10 +80,18 @@ class DriveContentStorage:
         if (not remote.get("id") or str(remote.get("size")) != str(len(data))
                 or remote.get("md5Checksum") != hashlib.md5(data).hexdigest()):
             raise HTTPException(502, "Google Drive content upload could not be verified.")
-        return {"file_id": remote["id"], "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+        return {"file_id": remote["id"], "sha256": DriveContentStorage._checksum(data), "size": len(data)}
 
     @staticmethod
     def download(db, owner_id, file_id, expected_sha256):
+        cache_key = ("drive-content", id(db), str(owner_id), str(file_id), expected_sha256)
+        if request_cache_has(cache_key):
+            return DriveContentStorage._decode(request_cache_get(cache_key))
+        return DriveContentStorage._download_uncached(db, owner_id, file_id, expected_sha256, cache_key)
+
+    @staticmethod
+    @measure("drive_download")
+    def _download_uncached(db, owner_id, file_id, expected_sha256, cache_key):
         connection = GoogleDriveService.connection(db, str(owner_id))
         if connection is None:
             raise HTTPException(409, "Reconnect the content owner's Google Drive.")
@@ -72,9 +99,11 @@ class DriveContentStorage:
         data = GoogleDriveService._drive_request(
             "GET", f"{DRIVE_API}/files/{file_id}", token, params={"alt": "media"}
         ).content
-        if hashlib.sha256(data).hexdigest() != expected_sha256:
+        if DriveContentStorage._checksum(data) != expected_sha256:
             raise HTTPException(502, "Google Drive content integrity check failed.")
         try:
-            return json.loads(data.decode("utf-8"))
+            payload = DriveContentStorage._decode(data)
+            request_cache_set(cache_key, data)
+            return payload
         except (UnicodeError, ValueError) as exc:
             raise HTTPException(502, "Google Drive content is invalid.") from exc

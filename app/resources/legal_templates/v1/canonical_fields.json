@@ -1,0 +1,1558 @@
+{
+  "schema_version": 1,
+  "fields": [
+    {
+      "key": "case.case_number",
+      "field_type": "text",
+      "aliases": [
+        "Case reference"
+      ]
+    },
+    {
+      "key": "case.case_title",
+      "field_type": "text",
+      "aliases": [
+        "Case title"
+      ]
+    },
+    {
+      "key": "client.address",
+      "field_type": "address",
+      "aliases": [
+        "Client address"
+      ]
+    },
+    {
+      "key": "client.full_name",
+      "field_type": "text",
+      "aliases": [
+        "Client name"
+      ]
+    },
+    {
+      "key": "details.academic_reference",
+      "field_type": "textarea",
+      "aliases": [
+        "Course or academic reference"
+      ]
+    },
+    {
+      "key": "details.accident_date",
+      "field_type": "date",
+      "aliases": [
+        "Accident date"
+      ]
+    },
+    {
+      "key": "details.accident_history",
+      "field_type": "textarea",
+      "aliases": [
+        "Accident and loss particulars"
+      ]
+    },
+    {
+      "key": "details.accident_location",
+      "field_type": "textarea",
+      "aliases": [
+        "Accident location"
+      ]
+    },
+    {
+      "key": "details.addressee",
+      "field_type": "text",
+      "aliases": [
+        "Court, authority or recipient"
+      ]
+    },
+    {
+      "key": "details.agreement_details",
+      "field_type": "textarea",
+      "aliases": [
+        "Agreement or transaction details"
+      ]
+    },
+    {
+      "key": "details.application_history",
+      "field_type": "textarea",
+      "aliases": [
+        "Application and decision history"
+      ]
+    },
+    {
+      "key": "details.application_purpose",
+      "field_type": "textarea",
+      "aliases": [
+        "Purpose of application"
+      ]
+    },
+    {
+      "key": "details.application_reference",
+      "field_type": "textarea",
+      "aliases": [
+        "Application or decision reference"
+      ]
+    },
+    {
+      "key": "details.application_relief",
+      "field_type": "textarea",
+      "aliases": [
+        "Requested action"
+      ]
+    },
+    {
+      "key": "details.bail_grounds",
+      "field_type": "textarea",
+      "aliases": [
+        "Grounds stated by applicant"
+      ]
+    },
+    {
+      "key": "details.business_details",
+      "field_type": "textarea",
+      "aliases": [
+        "Business particulars"
+      ]
+    },
+    {
+      "key": "details.challenged_action",
+      "field_type": "textarea",
+      "aliases": [
+        "Challenged action or omission"
+      ]
+    },
+    {
+      "key": "details.cheque_amount",
+      "field_type": "decimal",
+      "aliases": [
+        "Cheque amount"
+      ]
+    },
+    {
+      "key": "details.cheque_reference",
+      "field_type": "text",
+      "aliases": [
+        "Cheque particulars"
+      ]
+    },
+    {
+      "key": "details.child_particulars",
+      "field_type": "textarea",
+      "aliases": [
+        "Child particulars"
+      ]
+    },
+    {
+      "key": "details.claim_history",
+      "field_type": "textarea",
+      "aliases": [
+        "Claim history"
+      ]
+    },
+    {
+      "key": "details.claim_reference",
+      "field_type": "textarea",
+      "aliases": [
+        "Ticket or claim reference"
+      ]
+    },
+    {
+      "key": "details.custody_arrangements",
+      "field_type": "textarea",
+      "aliases": [
+        "Existing custody arrangements"
+      ]
+    },
+    {
+      "key": "details.custody_status",
+      "field_type": "text",
+      "aliases": [
+        "Custody status"
+      ]
+    },
+    {
+      "key": "details.deponent_facts",
+      "field_type": "textarea",
+      "aliases": [
+        "Facts to be affirmed"
+      ]
+    },
+    {
+      "key": "details.dishonour_date",
+      "field_type": "date",
+      "aliases": [
+        "Dishonour date"
+      ]
+    },
+    {
+      "key": "details.employer",
+      "field_type": "textarea",
+      "aliases": [
+        "Employer particulars"
+      ]
+    },
+    {
+      "key": "details.employment_history",
+      "field_type": "textarea",
+      "aliases": [
+        "Employment and dispute history"
+      ]
+    },
+    {
+      "key": "details.environmental_impact",
+      "field_type": "textarea",
+      "aliases": [
+        "Observed environmental impact"
+      ]
+    },
+    {
+      "key": "details.family_history",
+      "field_type": "textarea",
+      "aliases": [
+        "Relevant family circumstances"
+      ]
+    },
+    {
+      "key": "details.financial_circumstances",
+      "field_type": "textarea",
+      "aliases": [
+        "Income, needs and expenses"
+      ]
+    },
+    {
+      "key": "details.financial_history",
+      "field_type": "textarea",
+      "aliases": [
+        "Financial dispute history"
+      ]
+    },
+    {
+      "key": "details.fir_reference",
+      "field_type": "text",
+      "aliases": [
+        "FIR or case reference"
+      ]
+    },
+    {
+      "key": "details.incident_history",
+      "field_type": "textarea",
+      "aliases": [
+        "Incident and procedural history",
+        "Digital incident history"
+      ]
+    },
+    {
+      "key": "details.incident_reference",
+      "field_type": "textarea",
+      "aliases": [
+        "Incident or proceeding reference"
+      ]
+    },
+    {
+      "key": "details.institution",
+      "field_type": "textarea",
+      "aliases": [
+        "Institution particulars"
+      ]
+    },
+    {
+      "key": "details.maintenance_requested",
+      "field_type": "decimal",
+      "aliases": [
+        "Maintenance requested"
+      ]
+    },
+    {
+      "key": "details.marriage_date",
+      "field_type": "date",
+      "aliases": [
+        "Marriage date"
+      ]
+    },
+    {
+      "key": "details.marriage_location",
+      "field_type": "text",
+      "aliases": [
+        "Marriage location"
+      ]
+    },
+    {
+      "key": "details.material_facts",
+      "field_type": "textarea",
+      "aliases": [
+        "Material facts"
+      ]
+    },
+    {
+      "key": "details.matrimonial_facts",
+      "field_type": "textarea",
+      "aliases": [
+        "Matrimonial facts and grounds stated by client"
+      ]
+    },
+    {
+      "key": "details.notice_demand",
+      "field_type": "textarea",
+      "aliases": [
+        "Demand and response period"
+      ]
+    },
+    {
+      "key": "details.notice_recipient",
+      "field_type": "textarea",
+      "aliases": [
+        "Recipient particulars"
+      ]
+    },
+    {
+      "key": "details.notice_reference",
+      "field_type": "textarea",
+      "aliases": [
+        "Notice or assessment reference"
+      ]
+    },
+    {
+      "key": "details.ownership_history",
+      "field_type": "textarea",
+      "aliases": [
+        "Ownership and possession history"
+      ]
+    },
+    {
+      "key": "details.platform",
+      "field_type": "textarea",
+      "aliases": [
+        "Platform or communication channel"
+      ]
+    },
+    {
+      "key": "details.product_service",
+      "field_type": "textarea",
+      "aliases": [
+        "Product or service"
+      ]
+    },
+    {
+      "key": "details.property_description",
+      "field_type": "textarea",
+      "aliases": [
+        "Property description"
+      ]
+    },
+    {
+      "key": "details.public_authority",
+      "field_type": "textarea",
+      "aliases": [
+        "Public authority particulars"
+      ]
+    },
+    {
+      "key": "details.purchase_history",
+      "field_type": "textarea",
+      "aliases": [
+        "Purchase and complaint history"
+      ]
+    },
+    {
+      "key": "details.relationship",
+      "field_type": "textarea",
+      "aliases": [
+        "Relationship particulars"
+      ]
+    },
+    {
+      "key": "details.requested_action",
+      "field_type": "textarea",
+      "aliases": [
+        "Relief, purpose or requested action"
+      ]
+    },
+    {
+      "key": "details.respondent_address",
+      "field_type": "address",
+      "aliases": [
+        "Respondent address"
+      ]
+    },
+    {
+      "key": "details.respondent_name",
+      "field_type": "text",
+      "aliases": [
+        "Respondent name"
+      ]
+    },
+    {
+      "key": "details.response_facts",
+      "field_type": "textarea",
+      "aliases": [
+        "Response to allegations"
+      ]
+    },
+    {
+      "key": "details.response_relief",
+      "field_type": "textarea",
+      "aliases": [
+        "Relief requested"
+      ]
+    },
+    {
+      "key": "details.rights_history",
+      "field_type": "textarea",
+      "aliases": [
+        "Rights and alleged infringement particulars"
+      ]
+    },
+    {
+      "key": "details.scheme",
+      "field_type": "textarea",
+      "aliases": [
+        "Lottery or prize scheme"
+      ]
+    },
+    {
+      "key": "details.signing_date",
+      "field_type": "date",
+      "aliases": [
+        "Date"
+      ]
+    },
+    {
+      "key": "details.signing_place",
+      "field_type": "text",
+      "aliases": [
+        "Place"
+      ]
+    },
+    {
+      "key": "details.site_location",
+      "field_type": "textarea",
+      "aliases": [
+        "Site location"
+      ]
+    },
+    {
+      "key": "details.supporting_records",
+      "field_type": "textarea",
+      "aliases": [
+        "Supporting records",
+        "Available evidence and document references"
+      ]
+    },
+    {
+      "key": "details.tax_issues",
+      "field_type": "textarea",
+      "aliases": [
+        "Tax issues and response"
+      ]
+    },
+    {
+      "key": "details.transaction_reference",
+      "field_type": "textarea",
+      "aliases": [
+        "Transaction or facility reference"
+      ]
+    },
+    {
+      "key": "details.welfare_facts",
+      "field_type": "textarea",
+      "aliases": [
+        "Child welfare facts"
+      ]
+    },
+    {
+      "key": "details.work_or_mark",
+      "field_type": "textarea",
+      "aliases": [
+        "Work or mark particulars"
+      ]
+    }
+  ],
+  "case_types": {
+    "banking-finance:banking-grievance": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.financial_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records",
+      "details.transaction_reference"
+    ],
+    "banking-finance:cheque-dishonour-notice": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.cheque_amount",
+      "details.cheque_reference",
+      "details.deponent_facts",
+      "details.dishonour_date",
+      "details.financial_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records",
+      "details.transaction_reference"
+    ],
+    "banking-finance:loan-recovery-notice": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.financial_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records",
+      "details.transaction_reference"
+    ],
+    "business-corporate-law:business-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.agreement_details",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.business_details",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "business-corporate-law:legal-notice": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.agreement_details",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.business_details",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "business-corporate-law:partnership-agreement-draft": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.agreement_details",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.business_details",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "constitutional-law:constitutional-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.challenged_action",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.public_authority",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "constitutional-law:writ-petition-draft": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.challenged_action",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.public_authority",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "consumer-protection:consumer-complaint": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.product_service",
+      "details.purchase_history",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "consumer-protection:deficiency-service-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.product_service",
+      "details.purchase_history",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "consumer-protection:refund-demand-notice": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.product_service",
+      "details.purchase_history",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "criminal-law:affidavit": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.incident_history",
+      "details.incident_reference",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "criminal-law:bail-application-draft": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.bail_grounds",
+      "details.custody_status",
+      "details.deponent_facts",
+      "details.fir_reference",
+      "details.incident_history",
+      "details.incident_reference",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "criminal-law:criminal-complaint": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.incident_history",
+      "details.incident_reference",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "criminal-law:police-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.incident_history",
+      "details.incident_reference",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "cybercrime:cyber-incident-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.incident_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.platform",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "cybercrime:cybercrime-complaint": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.incident_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.platform",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "cybercrime:online-fraud-complaint": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.incident_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.platform",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "education-law:academic-grievance": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.academic_reference",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.institution",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "education-law:admission-dispute-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.academic_reference",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.institution",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "education-law:education-complaint": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.academic_reference",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.institution",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "employment-labour-law:employment-grievance": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.employer",
+      "details.employment_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "employment-labour-law:salary-recovery-notice": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.employer",
+      "details.employment_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "employment-labour-law:termination-dispute-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.employer",
+      "details.employment_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "environmental-law:environmental-complaint": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.environmental_impact",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.site_location",
+      "details.supporting_records"
+    ],
+    "environmental-law:environmental-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.environmental_impact",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.site_location",
+      "details.supporting_records"
+    ],
+    "environmental-law:legal-notice": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.environmental_impact",
+      "details.material_facts",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.site_location",
+      "details.supporting_records"
+    ],
+    "family-matrimonial-law:affidavit": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.family_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.relationship",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "family-matrimonial-law:child-custody-petition": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.child_particulars",
+      "details.custody_arrangements",
+      "details.deponent_facts",
+      "details.family_history",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.relationship",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records",
+      "details.welfare_facts"
+    ],
+    "family-matrimonial-law:divorce-petition-draft": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.family_history",
+      "details.marriage_date",
+      "details.marriage_location",
+      "details.material_facts",
+      "details.matrimonial_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.relationship",
+      "details.requested_action",
+      "details.respondent_address",
+      "details.respondent_name",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "family-matrimonial-law:maintenance-application": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.family_history",
+      "details.financial_circumstances",
+      "details.maintenance_requested",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.relationship",
+      "details.requested_action",
+      "details.respondent_name",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "immigration:immigration-appeal-draft": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_history",
+      "details.application_purpose",
+      "details.application_reference",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "immigration:immigration-explanation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_history",
+      "details.application_purpose",
+      "details.application_reference",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "immigration:visa-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_history",
+      "details.application_purpose",
+      "details.application_reference",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "intellectual-property:copyright-infringement-notice": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.rights_history",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records",
+      "details.work_or_mark"
+    ],
+    "intellectual-property:ip-infringement-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.rights_history",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records",
+      "details.work_or_mark"
+    ],
+    "intellectual-property:trademark-objection-reply": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.rights_history",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records",
+      "details.work_or_mark"
+    ],
+    "lottery-prize-disputes:affidavit": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.claim_history",
+      "details.claim_reference",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.scheme",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "lottery-prize-disputes:legal-notice": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.claim_history",
+      "details.claim_reference",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.scheme",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "lottery-prize-disputes:police-complaint": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.claim_history",
+      "details.claim_reference",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.scheme",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "lottery-prize-disputes:prize-claim-application": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.claim_history",
+      "details.claim_reference",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.scheme",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "motor-accident-claims:accident-related-petition": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.accident_date",
+      "details.accident_history",
+      "details.accident_location",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "motor-accident-claims:compensation-claim-draft": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.accident_date",
+      "details.accident_history",
+      "details.accident_location",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "motor-accident-claims:insurance-claim-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.accident_date",
+      "details.accident_history",
+      "details.accident_location",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "property-land-disputes:affidavit": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.ownership_history",
+      "details.property_description",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "property-land-disputes:legal-notice": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.ownership_history",
+      "details.property_description",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "property-land-disputes:partition-suit-draft": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.ownership_history",
+      "details.property_description",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "property-land-disputes:property-dispute-application": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.ownership_history",
+      "details.property_description",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records"
+    ],
+    "taxation:tax-objection-draft": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.notice_reference",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records",
+      "details.tax_issues"
+    ],
+    "taxation:tax-reply-draft": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.notice_reference",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records",
+      "details.tax_issues"
+    ],
+    "taxation:tax-representation": [
+      "case.case_number",
+      "case.case_title",
+      "client.address",
+      "client.full_name",
+      "details.addressee",
+      "details.application_purpose",
+      "details.application_relief",
+      "details.deponent_facts",
+      "details.material_facts",
+      "details.notice_demand",
+      "details.notice_recipient",
+      "details.notice_reference",
+      "details.requested_action",
+      "details.response_facts",
+      "details.response_relief",
+      "details.signing_date",
+      "details.signing_place",
+      "details.supporting_records",
+      "details.tax_issues"
+    ]
+  }
+}

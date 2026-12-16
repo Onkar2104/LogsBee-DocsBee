@@ -67,10 +67,10 @@ def test_create_custom_draft():
 
 
 def test_approved_version_immutable(monkeypatch):
-    template = SimpleNamespace(id=uuid4(), status="published")
+    template = SimpleNamespace(id=uuid4(), status="published", deleted_at=None)
     monkeypatch.setattr(LegalTemplateRepository, "get_managed", Mock(return_value=template))
     db = Mock()
-    db.scalar.return_value = SimpleNamespace(review_status="approved", content_expired_at=None)
+    db.scalar.return_value = SimpleNamespace(review_status="approved", content_expired_at=None, deleted_at=None)
     with pytest.raises(HTTPException) as exc:
         LegalTemplateVersions.update_draft(db, user(True), template.id, uuid4(), version_data())
     assert exc.value.status_code == 409
@@ -103,3 +103,28 @@ def test_router_default_path_and_validation():
     assert client.get("/api/templates?page_size=101").status_code == 422
     assert client.post("/api/templates", json={}).status_code == 422
     assert "/api/templates/{template_id}/preview" in app.openapi()["paths"]
+
+
+def test_template_version_metadata_does_not_resolve_content(monkeypatch):
+    from app.api.routes.legal_templates import version_metadata_response
+    from app.services.template_content_storage import TemplateContentStorage
+    template = SimpleNamespace(template_scope="custom")
+    version = SimpleNamespace(
+        id=uuid4(), template_id=uuid4(), version_number=4, language_code="en",
+        field_schema={"schema_version": 1, "fields": []}, review_status="approved",
+        reviewed_at=None, published_at=None, active_content_variant="original",
+        analysis_status="completed", activated_at=None, analyzed_at=None,
+        storage_status=None, retention_expires_at=None, fallback_created_at=None,
+        content_expired_at=None, created_at=__import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc),
+    )
+    resolve = Mock(side_effect=AssertionError("metadata must not resolve content"))
+    monkeypatch.setattr(TemplateContentStorage, "resolve", resolve)
+
+    response = version_metadata_response(template, version)
+
+    assert response.version_number == 4
+    assert response.language_code == "en"
+    assert response.storage_status == "pending"
+    assert not hasattr(response, "content_html")
+    resolve.assert_not_called()

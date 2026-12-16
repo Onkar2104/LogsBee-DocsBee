@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from app.core.performance import measure, request_cache_get, request_cache_has, request_cache_set
 from app.services.drive_content_storage import DriveContentStorage
 
 
@@ -27,6 +28,7 @@ class TemplateContentStorage:
                           separators=(",", ":"), sort_keys=True).encode("utf-8")
 
     @classmethod
+    @measure("repository_content")
     def repository_content(cls, resource_path, expected_sha256):
         if resource_path.startswith(("catalog:", "catalog-v1:")):
             from app.resources.legal_templates.v1.legal_template_drafts import get_primary_drafts
@@ -66,25 +68,44 @@ class TemplateContentStorage:
         return DriveContentStorage.upload(db, owner_id, version.id, payload)
 
     @classmethod
+    @measure("content_resolve")
     def resolve(cls, db, template, version):
         """Prefer retained local content, otherwise read the verified external copy."""
         if getattr(version, "content_expired_at", None) is not None:
             raise HTTPException(410, "Template content has expired.")
+        cache_key = (
+            "template-content", id(db), str(getattr(template, "account_id", None)),
+            str(getattr(version, "storage_owner_user_id", None) or getattr(template, "created_by", None)),
+            str(template.id), str(version.id), getattr(version, "canonical_drive_file_id", None),
+            getattr(version, "repository_content_path", None),
+            getattr(version, "canonical_content_sha256", None),
+            getattr(version, "fallback_created_at", None),
+        )
+        cached = request_cache_get(cache_key)
+        if request_cache_has(cache_key):
+            return dict(cached)
         if getattr(version, "fallback_created_at", None) is None:
             digest = getattr(version, "canonical_content_sha256", None)
             path = getattr(version, "repository_content_path", None)
             file_id = getattr(version, "canonical_drive_file_id", None)
             if template.template_scope == "system" and path and digest:
-                return cls.repository_content(path, digest)
-            if template.template_scope == "custom" and file_id and digest:
+                payload = cls.repository_content(path, digest)
+            elif template.template_scope == "custom" and file_id and digest:
                 owner = getattr(version, "storage_owner_user_id", None)
                 if not owner:
                     raise HTTPException(502, "Custom template storage metadata is incomplete.")
-                return cls.drive_content(db, owner, file_id, digest)
-        return cls.validate({"schema_version": 1, **{
-            field: getattr(version, field, None) for field in cls.FIELDS}})
+                payload = cls.drive_content(db, owner, file_id, digest)
+            else:
+                payload = cls.validate({"schema_version": 1, **{
+                    field: getattr(version, field, None) for field in cls.FIELDS}})
+        else:
+            payload = cls.validate({"schema_version": 1, **{
+                field: getattr(version, field, None) for field in cls.FIELDS}})
+        request_cache_set(cache_key, payload)
+        return payload
 
     @classmethod
+    @measure("content_hydrate")
     def hydrate(cls, db, template, version):
         """Materialize a cleared version for read-only consumers without ORM writes."""
         if getattr(version, "content_expired_at", None) is not None:

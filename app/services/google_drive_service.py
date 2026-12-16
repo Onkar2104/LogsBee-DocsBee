@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
 from app.core.config import settings
+from app.core.performance import measure, request_cache_get, request_cache_has, request_cache_set
 from app.models.google_drive import AudioRecording, GoogleDriveConnection, GoogleOAuthState
 from app.services.docx_converter import html_to_docx, docx_to_html
 
@@ -21,6 +22,23 @@ UPLOAD_API = "https://www.googleapis.com/upload/drive/v3"
 
 
 class GoogleDriveService:
+    _shared_http_client: httpx.Client | None = None
+
+    @staticmethod
+    def _http_client() -> httpx.Client:
+        client = GoogleDriveService._shared_http_client
+        if client is None or client.is_closed:
+            client = httpx.Client()
+            GoogleDriveService._shared_http_client = client
+        return client
+
+    @staticmethod
+    def close_http_client() -> None:
+        client = GoogleDriveService._shared_http_client
+        if client is not None:
+            client.close()
+            GoogleDriveService._shared_http_client = None
+
     @staticmethod
     def _configured() -> None:
         if not all((settings.google_client_id, settings.google_client_secret,
@@ -43,10 +61,16 @@ class GoogleDriveService:
             raise HTTPException(status_code=400, detail="The authenticated user ID is not a valid UUID.") from exc
 
     @staticmethod
+    @measure("drive_connection")
     def connection(db: Session, user_id: str) -> GoogleDriveConnection | None:
-        return db.scalar(select(GoogleDriveConnection).where(
+        cache_key = ("drive-connection", id(db), str(user_id))
+        if request_cache_has(cache_key):
+            return request_cache_get(cache_key)
+        connection = db.scalar(select(GoogleDriveConnection).where(
             GoogleDriveConnection.user_id == GoogleDriveService._user_id(user_id)
         ))
+        request_cache_set(cache_key, connection)
+        return connection
 
     @staticmethod
     def authorization_url(db: Session, user_id: str) -> str:
@@ -73,9 +97,10 @@ class GoogleDriveService:
         return AUTH_URL + "?" + urlencode(params)
 
     @staticmethod
+    @measure("drive_token_refresh")
     def _request_token(data: dict) -> dict:
         try:
-            response = httpx.post(TOKEN_URL, data=data, timeout=30)
+            response = GoogleDriveService._http_client().post(TOKEN_URL, data=data, timeout=30)
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError as exc:
@@ -110,11 +135,13 @@ class GoogleDriveService:
             ) from exc
 
     @staticmethod
+    @measure("drive_http")
     def _drive_request(method: str, url: str, token: str, **kwargs) -> httpx.Response:
         headers = kwargs.pop("headers", {})
         headers["Authorization"] = f"Bearer {token}"
+        timeout = kwargs.pop("timeout", 90)
         try:
-            response = httpx.request(method, url, headers=headers, timeout=90, **kwargs)
+            response = GoogleDriveService._http_client().request(method, url, headers=headers, timeout=timeout, **kwargs)
             response.raise_for_status()
             return response
         except httpx.HTTPError as exc:
@@ -175,7 +202,7 @@ class GoogleDriveService:
             raise HTTPException(status_code=502, detail="Google did not return an access token.")
 
         try:
-            profile = httpx.get(
+            profile = GoogleDriveService._http_client().get(
                 "https://www.googleapis.com/oauth2/v2/userinfo",
                 headers={"Authorization": f"Bearer {access_token}"}, timeout=20,
             )
@@ -218,7 +245,11 @@ class GoogleDriveService:
         return email
 
     @staticmethod
+    @measure("drive_token")
     def _access_token(db: Session, connection: GoogleDriveConnection) -> str:
+        cache_key = ("drive-token", id(db), str(connection.user_id))
+        if request_cache_has(cache_key):
+            return request_cache_get(cache_key)
         try:
             refresh_token = GoogleDriveService._fernet().decrypt(
                 connection.encrypted_refresh_token.encode()
@@ -234,6 +265,7 @@ class GoogleDriveService:
         token = tokens.get("access_token")
         if not token:
             raise HTTPException(status_code=502, detail="Google did not return an access token.")
+        request_cache_set(cache_key, token)
         return token
 
     @staticmethod
@@ -323,6 +355,7 @@ class GoogleDriveService:
                 "transcript_backup_status": transcript_backup_status}
 
     @staticmethod
+    @measure("drive_folder")
     def _documents_folder(db: Session, connection: GoogleDriveConnection, token: str) -> str:
         if connection.documents_folder_id:
             return connection.documents_folder_id

@@ -5,17 +5,61 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
 from app.models.document import Document
 from app.models.document_format_version import DocumentFormatVersion
+from app.models.legal_template import LegalTemplate, LegalTemplateVersion
+from app.core.performance import PerformanceMiddleware
+from app.core import performance
+from app.services.drive_content_storage import DriveContentStorage
 from app.services import legacy_snapshot_recovery as recovery
 from app.services import content_backup_worker as worker
 from app.services import content_retention_worker as retention
 from app.services import audio_transcript_storage as transcripts
 from app.services import content_storage_migration as migration
 from app.services.template_content_storage import TemplateContentStorage
+
+
+def test_verified_drive_content_is_reused_within_one_request(monkeypatch):
+    db, owner, file_id = MagicMock(), uuid4(), "canonical-content"
+    payload = {"schema_version": 1, "content": "<p>Original</p>"}
+    encoded = DriveContentStorage._encode(payload)
+    digest = DriveContentStorage._checksum(encoded)
+    connection = object()
+    monkeypatch.setattr(worker.GoogleDriveService, "connection", MagicMock(return_value=connection))
+    monkeypatch.setattr(worker.GoogleDriveService, "_access_token", MagicMock(return_value="test-token"))
+    response = SimpleNamespace(content=encoded)
+    request = MagicMock(return_value=response)
+    monkeypatch.setattr(worker.GoogleDriveService, "_drive_request", request)
+    cache_token = performance._request_cache.set({"entries": {}, "size": 0})
+    try:
+        assert DriveContentStorage.download(db, owner, file_id, digest) == payload
+        assert DriveContentStorage.download(db, owner, file_id, digest) == payload
+        assert request.call_count == 1
+    finally:
+        performance._request_cache.reset(cache_token)
+
+
+def test_verified_drive_content_cache_isolated_by_owner(monkeypatch):
+    db, owner, file_id = MagicMock(), uuid4(), "canonical-content"
+    payload = {"schema_version": 1, "content": "<p>Original</p>"}
+    encoded = DriveContentStorage._encode(payload)
+    digest = DriveContentStorage._checksum(encoded)
+    monkeypatch.setattr(worker.GoogleDriveService, "connection", MagicMock(return_value=object()))
+    monkeypatch.setattr(worker.GoogleDriveService, "_access_token", MagicMock(return_value="test-token"))
+    request = MagicMock(return_value=SimpleNamespace(content=encoded))
+    monkeypatch.setattr(worker.GoogleDriveService, "_drive_request", request)
+    cache_token = performance._request_cache.set({"entries": {}, "size": 0})
+    try:
+        DriveContentStorage.download(db, owner, file_id, digest)
+        DriveContentStorage.download(db, uuid4(), file_id, digest)
+        assert request.call_count == 2
+    finally:
+        performance._request_cache.reset(cache_token)
 
 
 @pytest.fixture
@@ -130,6 +174,33 @@ def test_stage_preserves_fallback_on_readback_mismatch(monkeypatch):
     db.rollback.assert_called_once()
 
 
+def test_stage_reuses_matching_verified_template_drive_reference(monkeypatch):
+    import hashlib
+    import json
+
+    owner, template_id, version_id = uuid4(), uuid4(), uuid4()
+    fields = {"content_html": "<p>Same</p>", "original_content_html": "<p>Same</p>",
+              "formatted_content_html": None}
+    raw = json.dumps({"schema_version": 1, **fields}, ensure_ascii=False,
+                     allow_nan=False, separators=(",", ":")).encode("utf-8")
+    row = SimpleNamespace(template_id=template_id, storage_owner_user_id=owner,
+        is_deleted=False, content_expired_at=None, fallback_created_at=datetime.now(timezone.utc),
+        canonical_drive_file_id="verified-source-file",
+        canonical_content_sha256=hashlib.sha256(raw).hexdigest(), **fields)
+    parent = SimpleNamespace(template_scope="custom", created_by=owner)
+    db = MagicMock()
+    db.get.return_value = row
+    db.scalar.side_effect = [parent, row]
+    upload = MagicMock()
+    monkeypatch.setattr(worker.DriveContentStorage, "upload", upload)
+
+    assert worker.stage(db, LegalTemplateVersion, version_id, owner,
+                        ("content_html", "original_content_html", "formatted_content_html"))
+    upload.assert_not_called()
+    db.commit.assert_not_called()
+    db.rollback.assert_called_once()
+
+
 def test_retention_requires_explicit_switches(monkeypatch):
     monkeypatch.setattr(retention.settings, "content_retention_days", 15)
     monkeypatch.setattr(retention.settings, "cron_enabled", False)
@@ -189,6 +260,40 @@ def test_template_payload_requires_html_string():
     with pytest.raises(HTTPException) as exc:
         TemplateContentStorage.validate({"schema_version": 1, "content_html": []})
     assert exc.value.status_code == 502
+
+
+def test_template_content_resolution_is_reused_within_request(monkeypatch):
+    owner_id, template_id, version_id = uuid4(), uuid4(), uuid4()
+    payload = {"schema_version": 1, "content_html": "<p>Verified</p>", "original_content_html": None,
+               "formatted_content_html": None}
+    download = MagicMock(return_value=payload)
+    monkeypatch.setattr(DriveContentStorage, "download", download)
+    db = MagicMock()
+    template = SimpleNamespace(id=template_id, account_id=uuid4(), created_by=owner_id,
+                               template_scope="custom")
+    version = SimpleNamespace(id=version_id, template_id=template_id,
+        storage_owner_user_id=owner_id, fallback_created_at=None,
+        content_expired_at=None, canonical_drive_file_id="drive-file",
+        repository_content_path=None, canonical_content_sha256="digest",
+        content_html="", original_content_html=None, formatted_content_html=None)
+    app = FastAPI()
+    app.add_middleware(PerformanceMiddleware)
+
+    @app.get("/resolve-twice")
+    def resolve_twice():
+        first = TemplateContentStorage.resolve(db, template, version)
+        second = TemplateContentStorage.resolve(db, template, version)
+        return {"first": first, "second": second}
+
+    with TestClient(app) as client:
+        response = client.get("/resolve-twice")
+        second_request = client.get("/resolve-twice")
+
+    assert response.status_code == 200
+    assert second_request.status_code == 200
+    assert response.json()["first"] == response.json()["second"]
+    assert download.call_count == 2
+    download.assert_called_with(db, owner_id, "drive-file", "digest")
 
 
 def test_migration_refuses_enabled_cleanup(monkeypatch):

@@ -1,5 +1,6 @@
 from app.core.performance import PerformanceMiddleware
 from app.integrations.logsbee.client import logsbee_client
+from app.services.google_drive_service import GoogleDriveService
 import asyncio
 import logging
 from contextlib import asynccontextmanager
@@ -68,11 +69,12 @@ async def stop_trash_cleanup():
         _trash_purge_task = None
 
 
+
 @asynccontextmanager
 async def application_lifespan(_application: FastAPI):
     await start_trash_cleanup()
-    start_email_delivery()
     try:
+        start_email_delivery()
         yield
     finally:
         try:
@@ -81,7 +83,11 @@ async def application_lifespan(_application: FastAPI):
             try:
                 logsbee_client.close()
             finally:
-                close_external_email_client()
+                try:
+                    GoogleDriveService.close_http_client()
+                finally:
+                    close_external_email_client()
+
 
 
 app = FastAPI(

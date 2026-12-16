@@ -123,19 +123,35 @@ class TemplateWorkspaceSave(TemplateRequest):
     original_content_html: str = Field(min_length=1, max_length=200000)
     formatted_content_html: str | None = Field(default=None, min_length=1, max_length=200000)
     active_content_variant: Literal["original", "formatted"] = "original"
+    field_schema: TemplateFieldSchema | None = None
+    confirm_no_fields: StrictBool = False
 
     @field_validator("language_code")
     @classmethod
     def language(cls, value):
         return normalize_language(value)
 
+    @model_validator(mode="after")
+    def check_field_confirmation(self):
+        if self.field_schema is None and self.confirm_no_fields:
+            raise ValueError("No-fields confirmation requires a field schema.")
+        if self.field_schema is not None:
+            if not self.field_schema.fields and not self.confirm_no_fields:
+                raise ValueError("Explicit no-fields confirmation is required.")
+            if self.field_schema.fields and self.confirm_no_fields:
+                raise ValueError("No-fields confirmation cannot include configured fields.")
+        return self
+
+
 
 class TemplateFormatRequest(TemplateRequest):
     original_content_html: str = Field(min_length=1, max_length=200000)
+    formatting_method: Literal["ai"] = "ai"
 
 
 class TemplateFormatResponse(BaseModel):
     formatted_content_html: str
+    formatting_method: Literal["ai"] = "ai"
 
 
 class TemplateWorkspaceResult(BaseModel):
@@ -153,10 +169,34 @@ class TemplateVersionResponse(BaseModel):
     content_html: str
     field_schema: TemplateFieldSchema
     review_status: ReviewStatus
+    reviewed_by: UUID | None = None
     reviewed_at: datetime | None = None
     published_at: datetime | None = None
     original_content_html: str | None = None
     formatted_content_html: str | None = None
+    active_content_variant: Literal["original", "formatted"] = "original"
+    analysis_status: Literal["pending", "completed", "failed"] = "pending"
+    activated_at: datetime | None = None
+    analyzed_at: datetime | None = None
+    storage_status: str | None = None
+    retention_expires_at: datetime | None = None
+    fallback_created_at: datetime | None = None
+    content_expired_at: datetime | None = None
+    created_at: datetime
+
+
+class TemplateVersionMetadataResponse(BaseModel):
+    """Version history fields that do not require retrieving stored content."""
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    template_id: UUID
+    version_number: int
+    language_code: str
+    field_schema: TemplateFieldSchema
+    review_status: ReviewStatus
+    reviewed_by: UUID | None = None
+    reviewed_at: datetime | None = None
+    published_at: datetime | None = None
     active_content_variant: Literal["original", "formatted"] = "original"
     analysis_status: Literal["pending", "completed", "failed"] = "pending"
     activated_at: datetime | None = None
@@ -174,7 +214,7 @@ class TemplateListResponse(BaseModel):
 
 
 class TemplateVersionListResponse(BaseModel):
-    items: list[TemplateVersionResponse]
+    items: list[TemplateVersionMetadataResponse]
     latest_usable_versions: dict[str, int] = Field(default_factory=dict)
     pagination: ClientPagination
 

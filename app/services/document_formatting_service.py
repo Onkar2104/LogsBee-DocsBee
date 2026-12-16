@@ -16,6 +16,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.core.config import settings
+from app.core.performance import measure, measure_operation
 from app.services.legal_formatting_guidance import (
     get_document_type_guidance,
     get_fallback_section_heading,
@@ -26,36 +27,22 @@ logger = logging.getLogger(__name__)
 
 
 def _log_gemini_rate_limit(response: httpx.Response, model: str) -> None:
-    """Log limited provider diagnostics without exposing credentials or request data."""
+    """Log provider metadata only; error bodies can echo confidential request data."""
     provider_status = None
-    provider_message = "Provider returned a non-JSON error response."
     try:
         payload = response.json()
         error = payload.get("error", {}) if isinstance(payload, dict) else {}
         if isinstance(error, dict):
             provider_status = error.get("status")
-            message = error.get("message")
-            if isinstance(message, str):
-                provider_message = message[:500]
     except (ValueError, TypeError):
         pass
-
-    api_key = settings.gemini_api_key
-    if isinstance(api_key, str) and api_key:
-        provider_message = provider_message.replace(api_key, "[REDACTED]")
-    provider_message = re.sub(
-        r"(?i)(key|token|authorization)(\\s*[:=]\\s*)[^\\s,;]+",
-        r"\\1\\2[REDACTED]",
-        provider_message,
-    )
     retry_after = response.headers.get("Retry-After")
     logger.warning(
-        "Gemini rate limit received (model=%s, http_status=%s, provider_status=%s, retry_after=%s, provider_message=%s)",
+        "Gemini rate limit received (model=%s, http_status=%s, provider_status=%s, retry_after=%s)",
         model,
         response.status_code,
         provider_status,
         retry_after,
-        provider_message,
     )
 
 
@@ -125,7 +112,7 @@ OUTPUT_SCHEMA = {
 
 
 class _SafeHtmlParser(HTMLParser):
-    ALLOWED = {"p", "h1", "h2", "h3", "strong", "b", "em", "i", "u", "s", "ul", "ol", "li", "blockquote", "br", "a", "img"}
+    ALLOWED = {"p", "h1", "h2", "h3", "strong", "b", "em", "i", "u", "s", "ul", "ol", "li", "blockquote", "br", "a", "img", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "span"}
     VOID = {"br", "img"}
     DROP_CONTENT = {"script", "style", "iframe", "object", "svg", "math"}
 
@@ -165,7 +152,7 @@ class _SafeHtmlParser(HTMLParser):
             alt = escape((attributes.get("alt") or "")[:200], quote=True)
             self.output.append(f'<img src="{source}" alt="{alt}">')
             return
-        if tag in {"p", "h1", "h2", "h3", "li", "blockquote"} and self.plain and not self.plain[-1].endswith("\n"):
+        if tag in {"p", "h1", "h2", "h3", "li", "blockquote", "td", "th", "tr"} and self.plain and not self.plain[-1].endswith("\n"):
             self.plain.append("\n")
         attributes = dict(attrs)
         extra = ""
@@ -173,6 +160,24 @@ class _SafeHtmlParser(HTMLParser):
             href = (attributes.get("href") or "").strip()
             if href.startswith(("https://", "http://", "mailto:")):
                 extra = f' href="{escape(href, quote=True)}" target="_blank" rel="noopener noreferrer nofollow"'
+        if tag in {"p", "h1", "h2", "h3", "span", "td", "th"}:
+            styles = []
+            for declaration in (attributes.get("style") or "").split(";"):
+                name, separator, value = declaration.partition(":")
+                if not separator:
+                    continue
+                name, value = name.strip().lower(), value.strip().lower()
+                if (name == "text-align" and value in {"left", "right", "center", "justify"}) or (
+                    name == "font-size" and re.fullmatch(r"(?:[89]|[1-6][0-9]|7[0-2])(?:px|pt)", value)
+                ):
+                    styles.append(f"{name}: {value}")
+            if styles:
+                extra += f' style="{escape("; ".join(styles), quote=True)}"'
+        if tag in {"td", "th"}:
+            for name in ("colspan", "rowspan"):
+                value = attributes.get(name) or ""
+                if re.fullmatch(r"[1-9][0-9]?", value):
+                    extra += f' {name}="{value}"'
         self.output.append(f"<{tag}{extra}>")
         if tag not in self.VOID:
             self.stack.append(tag)
@@ -187,7 +192,7 @@ class _SafeHtmlParser(HTMLParser):
             current = self.stack.pop()
             self.output.append(f"</{current}>")
             if current == tag:
-                if current in {"p", "h1", "h2", "h3", "li", "blockquote"}:
+                if current in {"p", "h1", "h2", "h3", "li", "blockquote", "td", "th", "tr"}:
                     self.plain.append("\n")
                 break
 
@@ -488,6 +493,16 @@ class DocumentFormattingService:
         while index < len(blocks):
             block = blocks[index]
             kind = block["type"]
+            if kind == "number" and re.match(
+                r"^\s*(?:\(?\d+[.)]|\(?[A-Za-z][.)]|\(?[ivxlcdmIVXLCDM]+[.)])\s+",
+                block["text"],
+            ):
+                # The literal legal paragraph marker is part of the source.
+                # Render it as a paragraph so the browser does not add a
+                # second automatic list marker in addition to that wording.
+                parts.append(f"<p>{escape(block['text']).replace(chr(10), '<br>')}</p>")
+                index += 1
+                continue
             if kind in {"bullet", "number"}:
                 tag = "ul" if kind == "bullet" else "ol"
                 items = []
@@ -516,11 +531,26 @@ class DocumentFormattingService:
         # Only source line indices and presentation roles come from the model.
         # All rendered text comes from the trusted original, never the model.
         lines = [line.strip() for line in source.splitlines() if line.strip()]
+        if len(lines) == 1:
+            candidate = lines[0]
+            markers = list(re.finditer(r"(?<!\S)(\d{1,3})[.)]\s+(?=[^\W\d_])", candidate))
+            values = []
+            for marker in markers:
+                try:
+                    values.append(int("".join(str(unicodedata.digit(char)) for char in marker.group(1))))
+                except (TypeError, ValueError):
+                    values.append(-1)
+            if len(markers) > 1 and all(right == left + 1 for left, right in zip(values, values[1:])):
+                lines = [candidate[:markers[0].start()].strip()] if candidate[:markers[0].start()].strip() else []
+                lines.extend(candidate[marker.start():next_marker.start()].strip()
+                             for marker, next_marker in zip(markers, markers[1:]))
+                lines.append(candidate[markers[-1].start():].strip())
         roles = {"title", "heading", "paragraph"}
-        valid = isinstance(plan, dict) and isinstance(plan.get("layout"), list)
+        valid = isinstance(plan, dict) and set(plan) == {"layout"} and isinstance(plan.get("layout"), list)
         items = plan["layout"] if valid else []
         valid = valid and len(items) == len(lines) and all(
-            isinstance(item, dict) and type(item.get("index")) is int
+            isinstance(item, dict) and set(item) == {"index", "role"}
+            and type(item.get("index")) is int
             and item["index"] == i and isinstance(item.get("role"), str)
             and item["role"] in roles
             and (item["role"] != "title" or i == 0)
@@ -537,7 +567,8 @@ class DocumentFormattingService:
             if role == "heading":
                 block["level"] = 2
             blocks.append(block)
-        structured = {"blocks": blocks, "formatting_fallback": not valid}
+        structured = {"blocks": blocks, "formatting_fallback": not valid,
+                      "formatting_fallback_reason": "invalid_layout_plan" if not valid else None}
         return structured, cls._to_html(structured)
 
     @classmethod
@@ -545,29 +576,44 @@ class DocumentFormattingService:
                                images: dict[str, str]) -> tuple[str, bool]:
         """Apply roles to simple source blocks; keep rich markup if mapping is unsafe."""
         local = bool(structured.pop("formatting_fallback", False))
-        if not re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img)\b", original, re.I):
+        fallback_reason = structured.get("formatting_fallback_reason")
+        def preserve(reason):
+            structured["formatting_fallback_reason"] = reason
+            return safe, True
+        if not re.search(r"</?(?:p|div|h[1-6]|ul|ol|li|br|strong|b|em|i|u|s|blockquote|a|img|table|thead|tbody|tr|td|th|span)\b", original, re.I):
             return html, local
         safe, _ = sanitize_editor_html(original)
         pattern = re.compile(r"<(p|h[1-3])>(.*?)</\1>", re.S)
         matches = list(pattern.finditer(safe))
-        # Lists, quotes, multi-line blocks and standalone images must not be
-        # flattened just to satisfy the model's proposed line layout.
+        # Rich structures are retained verbatim. Apply AI roles only to
+        # uniquely matched, simple top-level paragraphs; never flatten lists,
+        # quotes, images or multi-line blocks to fit the provider's plan.
         if not matches or "".join(m.group(0) for m in matches) != safe:
-            return safe, True
+            if local:
+                return preserve(fallback_reason or "invalid_layout_plan")
+            return cls._apply_rich_template_roles(safe, structured), False
         blocks = structured.get("blocks", [])
+        if len(matches) == 1 and len(blocks) > 1:
+            tag, inner = matches[0].groups()
+            if not re.search(r"<", inner):
+                _, visible = sanitize_editor_html(safe)
+                block_text = "\n".join(block.get("text", "") for block in blocks)
+                if " ".join(visible.split()) == " ".join(block_text.split()):
+                    structured["formatting_fallback_reason"] = fallback_reason
+                    return html, local
         if len(matches) != len(blocks):
-            return safe, True
+            return (cls._apply_rich_template_roles(safe, structured), False) if not local else preserve(fallback_reason or "source_block_count_mismatch")
         rendered = []
         for match, block in zip(matches, blocks):
             tag, inner = match.groups()
             if re.search(r"<(?:p|h[1-3]|ul|ol|li|blockquote|br|img)\b", inner):
-                return safe, True
+                return (cls._apply_rich_template_roles(safe, structured), False) if not local else preserve(fallback_reason or "nested_unsupported_markup")
             try:
                 _, visible = sanitize_editor_html(match.group(0))
             except HTTPException:
-                return safe, True
+                return preserve("unsafe_source_markup")
             if " ".join(visible.split()) != " ".join(block["text"].split()):
-                return safe, True
+                return preserve("source_text_mapping_mismatch")
             role = block.get("type")
             new_tag = {"title": "h1", "heading": "h2"}.get(role, tag)
             # Preserve existing semantic headings and inline formatting.
@@ -580,7 +626,69 @@ class DocumentFormattingService:
     def _template_source_fallback(cls, source: str) -> tuple[dict, str]:
         return cls._template_layout_result(source)
 
+    @staticmethod
+    def _apply_rich_template_roles(safe: str, structured: dict) -> str:
+        """Promote uniquely matched top-level paragraphs, preserving all other markup."""
+        roles = {}
+        for block in structured.get("blocks", []):
+            key = " ".join(block.get("text", "").split())
+            roles.setdefault(key, []).append(block.get("type"))
+        # Track nesting with a parser rather than matching paragraphs inside lists.
+        class TopLevelParagraphs(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=False)
+                self.depth = 0
+                self.start = None
+                self.spans = []
+                self.offsets = [0]
+                for line in safe.splitlines(keepends=True):
+                    self.offsets.append(self.offsets[-1] + len(line))
+            def source_position(self):
+                line, column = self.getpos()
+                return self.offsets[line - 1] + column
+            def handle_starttag(self, tag, attrs):
+                if self.depth == 0 and tag == "p":
+                    self.start = self.source_position()
+                if tag not in {"br", "img"}:
+                    self.depth += 1
+            def handle_endtag(self, tag):
+                self.depth = max(0, self.depth - 1)
+                if self.depth == 0 and tag == "p" and self.start is not None:
+                    self.spans.append((self.start, self.source_position() + 4))
+                    self.start = None
+        parser = TopLevelParagraphs()
+        parser.feed(safe)
+        candidates = []
+        for start, end in parser.spans:
+            fragment = safe[start:end]
+            if re.search(r"<(?:br|img)\\b", fragment):
+                continue
+            try:
+                _, visible = sanitize_editor_html(fragment)
+            except HTTPException:
+                continue
+            candidates.append((start, end, " ".join(visible.split())))
+        counts = Counter(key for _, _, key in candidates)
+        for start, end, key in reversed(candidates):
+            role = roles.get(key, [])
+            if counts[key] != 1 or len(role) != 1 or role[0] not in {"title", "heading"}:
+                continue
+            tag = "h1" if role[0] == "title" else "h2"
+            fragment = safe[start:end]
+            safe = safe[:start] + re.sub(r"^<p(?=[ >])", "<" + tag, fragment[:-4]) + "</" + tag + ">" + safe[end:]
+        return safe
+
     @classmethod
+    def can_apply_template_layout(cls, original: str) -> bool:
+        """Accept sanitized rich content; retain structure when roles cannot be mapped."""
+        try:
+            sanitize_editor_html(original)
+        except HTTPException:
+            return False
+        return True
+
+    @classmethod
+    @measure("gemini_ai")
     def format_transcript(
         cls,
         transcript: str,
@@ -597,7 +705,7 @@ class DocumentFormattingService:
         if len(source) > MAX_SOURCE_CHARACTERS:
             raise HTTPException(status_code=413, detail=f"Please format documents up to {MAX_SOURCE_CHARACTERS:,} characters at a time.")
         if not settings.gemini_api_key:
-            if template_improvement and legal_context and not drafting_mode and document_mode == "format":
+            if template_improvement and not drafting_mode and document_mode == "format":
                 return cls._template_source_fallback(source)
             raise HTTPException(status_code=503, detail="Document formatting is not configured yet.")
         if document_mode not in {"format", "draft"}:
@@ -776,7 +884,7 @@ class DocumentFormattingService:
                 "thinkingConfig": {"thinkingLevel": "low"},
             },
         }
-        if template_improvement and legal_context:
+        if template_improvement:
             # Do not ask the provider to regenerate sensitive legal wording.
             # Avoid the contradictory generic legal drafting instructions.
             lines = [line.strip() for line in source.splitlines() if line.strip()]
@@ -825,6 +933,8 @@ class DocumentFormattingService:
             last_transient_response = None
             last_timeout_error = None
             primary_failure_status = None
+            provider_attempt_count = 0
+            provider_elapsed_ms = 0
 
             model_attempts = [(GEMINI_MODEL, primary_timeout, 2)]
             model_attempts.extend(
@@ -844,6 +954,7 @@ class DocumentFormattingService:
 
                 for attempt in range(max_attempts):
                     started_at = time.monotonic()
+                    provider_attempt_count += 1
                     try:
                         candidate_response = httpx.post(
                             model_url,
@@ -863,10 +974,12 @@ class DocumentFormattingService:
                             elapsed_ms,
                         )
                         if attempt + 1 < max_attempts:
-                            time.sleep(1.0)
+                            with measure_operation("gemini_retry"):
+                                time.sleep(1.0)
                         continue
 
                     elapsed_ms = int((time.monotonic() - started_at) * 1000)
+                    provider_elapsed_ms = elapsed_ms
                     if candidate_response.status_code == 429:
                         _log_gemini_rate_limit(candidate_response, model)
                         raise HTTPException(
@@ -892,7 +1005,8 @@ class DocumentFormattingService:
                                 delay = min(10.0, max(0.0, float(retry_after))) if retry_after else 1.0
                             except (TypeError, ValueError):
                                 delay = 1.0
-                            time.sleep(delay)
+                            with measure_operation("gemini_retry"):
+                                time.sleep(delay)
                         continue
 
                     response = candidate_response
@@ -924,7 +1038,7 @@ class DocumentFormattingService:
             raw = data["candidates"][0]["content"]["parts"][0]["text"]
             parsed = json.loads(raw)
         except HTTPException as exc:
-            if template_improvement and legal_context and exc.status_code in (429, 502, 503):
+            if template_improvement and exc.status_code in (429, 502, 503):
                 logger.warning("Template improvement provider unavailable; preserving source layout")
                 return cls._template_source_fallback(source)
             raise
@@ -937,14 +1051,30 @@ class DocumentFormattingService:
                 type(exc).__name__,
                 status_code,
             )
-            if template_improvement and legal_context:
+            if template_improvement:
                 logger.warning("Template improvement response unavailable; preserving source layout")
                 return cls._template_source_fallback(source)
             if status_code == 503:
                 raise HTTPException(status_code=503, detail="AI formatting is temporarily unavailable. Please try again in a moment.") from exc
             raise HTTPException(status_code=502, detail="Document formatting is temporarily unavailable. Please try again.") from exc
-        if template_improvement and legal_context:
-            return cls._template_layout_result(source, parsed)
+        if template_improvement:
+            structured, html = cls._template_layout_result(source, parsed)
+            candidate = data.get("candidates", [{}])[0]
+            usage = data.get("usageMetadata") or {}
+            logger.info(
+                "Gemini template layout completed (model=%s, provider_ms=%s, finish_reason=%s, input_chars=%s, input_blocks=%s, output_chars=%s, prompt_tokens=%s, output_tokens=%s, attempts=%s, validation=%s)",
+                response_model,
+                provider_elapsed_ms,
+                candidate.get("finishReason"),
+                len(source),
+                len([line for line in source.splitlines() if line.strip()]),
+                len(raw),
+                usage.get("promptTokenCount"),
+                usage.get("candidatesTokenCount"),
+                provider_attempt_count,
+                "accepted" if not structured.get("formatting_fallback") else "invalid_layout_fallback",
+            )
+            return structured, html
         try:
             structured = cls._validate_result(
                 parsed,
@@ -1009,7 +1139,7 @@ class DocumentFormattingService:
                     "Legal formatting correction attempt failed validation or provider request (exception_type=%s)",
                     type(retry_error).__name__,
                 )
-                if template_improvement and legal_context:
+                if template_improvement:
                     logger.warning("Template improvement validation failed; preserving source layout")
                     return cls._template_source_fallback(source)
                 # Last-resort safe output: retain every original segment in
@@ -1033,12 +1163,14 @@ class DocumentFormattingService:
                     required_source_ids=required_source_ids,
                     required_source_text=source if not is_drafting else None,
                 )
+                structured["formatting_fallback"] = True
+                structured["formatting_fallback_reason"] = "source_preservation_fallback"
                 logger.warning(
                     "Legal formatting used verbatim source fallback after validation failure (original_error=%s)",
                     validation_error.detail,
                 )
 
-        if template_improvement and legal_context:
+        if template_improvement:
             html = cls._to_html(structured)
             _, visible = sanitize_editor_html(html)
             if " ".join(visible.split()) != " ".join(source.split()):
