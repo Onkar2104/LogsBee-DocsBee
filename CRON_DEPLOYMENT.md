@@ -80,3 +80,5 @@ Commit only the generated workflow and merge the reviewed change to main. Do not
 Inspect Actions runs and Render logs. Backup and Trash results expose failure counters; payment delivery ledger must be reviewed separately. Verify email acceptance is not proof of inbox delivery. Monitor runner usage and hosting limits before activating high-frequency schedules. Free hosting does not guarantee uptime or zero cost.
 
 To stop future scheduling set VOICEDOCS_CRON_ACTIVE=false, VOICEDOCS_CRON_MANUAL_ENABLED=false, VOICEDOCS_CRON_ENABLED_JOBS=[] and CRON_ENABLED=false on Render. Restart/redeploy as necessary. Already running jobs may continue; investigate before retrying. Do not assume rollback can recover a permanently deleted Drive file.
+
+The payment reminder dispatch inherits `EMAIL_DELIVERY_MODE` from the API process. For a standalone reminder worker, leave the overrides in `env/.env.cron.example` commented to inherit the application profile, or set the complete external configuration for that process. The job keeps its existing consent, eligibility, day offsets and durable delivery claims.

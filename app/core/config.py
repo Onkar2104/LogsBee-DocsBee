@@ -1,11 +1,14 @@
 from functools import lru_cache
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
 
 from app.core.env_paths import resolve_env_files
 
 
-class Settings(BaseSettings):
+from app.core.email_delivery_settings import EmailDeliverySettings
+
+
+class Settings(EmailDeliverySettings):
     app_name: str
     api_v1_prefix: str
     environment: str

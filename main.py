@@ -3,6 +3,7 @@ from app.integrations.logsbee.client import logsbee_client
 from app.services.google_drive_service import GoogleDriveService
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,6 +27,7 @@ from app.models.google_drive import AudioRecording, GoogleDriveConnection, Googl
 from app.models.user_preferences import UserPreferences
 from app.models.user_settings import UserSettings
 from app.core.config import settings
+from app.core.external_email_client import close_external_email_client, start_email_delivery
 
 
 logger = logging.getLogger(__name__)
@@ -50,18 +52,12 @@ async def _purge_expired_trash_periodically():
         await asyncio.sleep(3600)
 
 
-app = FastAPI(title=settings.app_name, debug=settings.debug, version="0.1.0")
-app.add_middleware(PerformanceMiddleware)
-
-
-@app.on_event("startup")
 async def start_trash_cleanup():
     global _trash_purge_task
     # External CRON owns scheduled cleanup; do not run a competing startup loop.
     _trash_purge_task = None
 
 
-@app.on_event("shutdown")
 async def stop_trash_cleanup():
     global _trash_purge_task
     if _trash_purge_task:
@@ -73,12 +69,31 @@ async def stop_trash_cleanup():
         _trash_purge_task = None
 
 
-@app.on_event("shutdown")
-def close_identity_connections():
-    logsbee_client.close()
-    GoogleDriveService.close_http_client()
+
+@asynccontextmanager
+async def application_lifespan(_application: FastAPI):
+    await start_trash_cleanup()
+    try:
+        start_email_delivery()
+        yield
+    finally:
+        try:
+            await stop_trash_cleanup()
+        finally:
+            try:
+                logsbee_client.close()
+            finally:
+                try:
+                    GoogleDriveService.close_http_client()
+                finally:
+                    close_external_email_client()
 
 
+
+app = FastAPI(
+    title=settings.app_name, debug=settings.debug, version="0.1.0", lifespan=application_lifespan
+)
+app.add_middleware(PerformanceMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],

@@ -7,12 +7,13 @@ from uuid import uuid4
 from sqlalchemy.dialects.postgresql import insert
 from app.integrations.logsbee.client import logsbee_client
 from app.core.config import settings
+from app.core.external_email_client import close_external_email_client
 from app.db.session import SessionLocal
 from app.models.client import Client
 from app.models.reminder_delivery import ReminderDelivery
 from app.models.payment_reminder_settings import PaymentReminderSettings
 from app.services.reminder_consent import consent_state
-from app.services.payment_email import reminder_email_ready, send_payment_reminder
+from app.services.email_delivery_router import reminder_email_ready, send_payment_reminder
 from app.services.payment_whatsapp import reminder_whatsapp_ready, send_whatsapp_reminder
 from app.api.routes.payments import due_report_for_account, generate_notifications, reminder_preferences
 
@@ -89,7 +90,8 @@ def process(account_id, candidate, channel):
                         db.commit()
                         return
                     organization = identities[0][2]
-                    send(attempt.recipient,row["due_date"],row["outstanding"],stage,organization=organization)
+                    send(attempt.recipient, row["due_date"], row["outstanding"], stage,
+                         organization=organization, attempt_id=attempt.id, send_day=now.date())
                 else:
                     send(attempt.recipient,row["due_date"],row["outstanding"],stage)
                 attempt.status="accepted"
@@ -180,4 +182,6 @@ if __name__ == "__main__":
     except Exception as exc:
         log.error("Reminder cycle aborted: %s", type(exc).__name__)
         raise SystemExit(1) from None
+    finally:
+        close_external_email_client()
     log.info("Reminder cycle finished")
