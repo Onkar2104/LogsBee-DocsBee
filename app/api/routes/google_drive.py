@@ -1,3 +1,7 @@
+from app.api.openapi_responses import api_responses
+from app.schemas import response_contracts as contracts
+from fastapi import Response as OpenAPIResponse
+
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -29,7 +33,10 @@ ALLOWED_RECORDING_TYPES = {
 }
 
 
-@router.get("/google-drive/connect")
+@router.get(
+    "/google-drive/connect",
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503, success=contracts.DriveConnect),
+)
 def connect_google_drive(
     db: Session = Depends(get_db),
     user: LogsbeeUserContext = Depends(get_current_user),
@@ -37,7 +44,12 @@ def connect_google_drive(
     return {"authorization_url": GoogleDriveService.authorization_url(db, user.id)}
 
 
-@router.get("/google-drive/callback")
+@router.get(
+    "/google-drive/callback",
+    status_code=307,
+    response_class=OpenAPIResponse,
+    responses=api_responses(500, redirect=True),
+)
 def google_drive_callback(
     code: str | None = Query(default=None),
     state: str | None = Query(default=None),
@@ -54,7 +66,13 @@ def google_drive_callback(
         return RedirectResponse(f"{base_url}/?google_drive=error")
 
 
-@router.get("/google-drive/retention-notices")
+@router.get(
+    "/google-drive/retention-notices",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.RetentionNotices,
+    ),
+)
 def list_retention_notices(
     page: int = Query(1, ge=1, le=100000),
     db: Session = Depends(get_db),
@@ -75,13 +93,19 @@ def list_retention_notices(
             "total_records": total, "has_next": page * 10 < total, "has_previous": page > 1}}
 
 
-@router.post("/google-drive/retention-notices/refresh")
+@router.post(
+    "/google-drive/retention-notices/refresh",
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503, success=contracts.Created),
+)
 def refresh_retention_notices(db: Session = Depends(get_db),
                              user: LogsbeeUserContext = Depends(get_current_user)):
     return generate_retention_notices(db, owner_id=GoogleDriveService._user_id(user.id))
 
 
-@router.patch("/google-drive/retention-notices/read-all")
+@router.patch(
+    "/google-drive/retention-notices/read-all",
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503, success=contracts.Updated),
+)
 def read_all_retention_notices(db: Session = Depends(get_db),
                               user: LogsbeeUserContext = Depends(get_current_user)):
     owner_id = GoogleDriveService._user_id(user.id)
@@ -92,7 +116,13 @@ def read_all_retention_notices(db: Session = Depends(get_db),
     return {"updated": result.rowcount}
 
 
-@router.patch("/google-drive/retention-notices/{notice_id}/read")
+@router.patch(
+    "/google-drive/retention-notices/{notice_id}/read",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.ReadNotice,
+    ),
+)
 def read_retention_notice(notice_id: uuid.UUID, db: Session = Depends(get_db),
                           user: LogsbeeUserContext = Depends(get_current_user)):
     owner_id = GoogleDriveService._user_id(user.id)
@@ -106,7 +136,10 @@ def read_retention_notice(notice_id: uuid.UUID, db: Session = Depends(get_db),
     return {"id": notice_id, "read": True}
 
 
-@router.get("/google-drive/status")
+@router.get(
+    "/google-drive/status",
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503, success=contracts.DriveStatus),
+)
 def google_drive_status(
     db: Session = Depends(get_db),
     user: LogsbeeUserContext = Depends(get_current_user),
@@ -118,7 +151,10 @@ def google_drive_status(
     }
 
 
-@router.delete("/google-drive/disconnect")
+@router.delete(
+    "/google-drive/disconnect",
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503, success=contracts.Message),
+)
 def disconnect_google_drive(
     db: Session = Depends(get_db),
     user: LogsbeeUserContext = Depends(get_current_user),
@@ -130,7 +166,13 @@ def disconnect_google_drive(
     return {"message": "Google Drive disconnected. Existing files remain in your Google Drive."}
 
 
-@router.post("/google-drive/backup-pending")
+@router.post(
+    "/google-drive/backup-pending",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.BackupPending,
+    ),
+)
 def backup_pending_files(
     manual: bool = Query(default=False),
     db: Session = Depends(get_db),
@@ -221,7 +263,13 @@ def recording_transcript_fields(item):
             "transcript_expired_at": item.transcript_expired_at}
 
 
-@router.get("/recordings")
+@router.get(
+    "/recordings",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.Page[contracts.Recording],
+    ),
+)
 def list_recordings(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=10, ge=1, le=100),
@@ -248,7 +296,13 @@ def list_recordings(
     }
 
 
-@router.get("/recordings/trash")
+@router.get(
+    "/recordings/trash",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.Page[contracts.RecordingTrash],
+    ),
+)
 def list_audio_trash(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=10, ge=1, le=100),
@@ -258,7 +312,13 @@ def list_audio_trash(
     return GoogleDriveService.list_audio_trash(db, user, page, page_size)
 
 
-@router.post("/recordings/{recording_id}/restore")
+@router.post(
+    "/recordings/{recording_id}/restore",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.MessageId,
+    ),
+)
 def restore_audio_recording(
     recording_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -267,7 +327,10 @@ def restore_audio_recording(
     return GoogleDriveService.restore_recording(db, recording_id, user)
 
 
-@router.delete("/recordings/{recording_id}/permanent")
+@router.delete(
+    "/recordings/{recording_id}/permanent",
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503, success=contracts.Message),
+)
 def permanently_delete_audio_recording(
     recording_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -276,7 +339,13 @@ def permanently_delete_audio_recording(
     return GoogleDriveService.permanently_delete_recording(db, recording_id, user)
 
 
-@router.post("/recordings/{recording_id}/backup")
+@router.post(
+    "/recordings/{recording_id}/backup",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.RecordingBackup,
+    ),
+)
 def backup_recording(
     recording_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -285,7 +354,13 @@ def backup_recording(
     return GoogleDriveService.backup_recording(db, user.id, recording_id)
 
 
-@router.post("/recordings/{recording_id}/transcript/backup")
+@router.post(
+    "/recordings/{recording_id}/transcript/backup",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.TranscriptBackup,
+    ),
+)
 def backup_recording_transcript(
     recording_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -295,7 +370,13 @@ def backup_recording_transcript(
     return {"transcript_backup_status": backup_transcript(db, user.id, recording_id)}
 
 
-@router.get("/recordings/{recording_id}/transcript")
+@router.get(
+    "/recordings/{recording_id}/transcript",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.RecordingTranscript,
+    ),
+)
 def recording_transcript(
     recording_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -313,7 +394,14 @@ def recording_transcript(
             "transcript_backup_status": transcript_status(item)}
 
 
-@router.get("/recordings/{recording_id}/content")
+@router.get(
+    "/recordings/{recording_id}/content",
+    response_class=OpenAPIResponse,
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        binary=('audio/webm', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/flac', 'video/webm', 'application/octet-stream'),
+    ),
+)
 def recording_content(
     recording_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -328,7 +416,10 @@ def recording_content(
     )
 
 
-@router.delete("/recordings/{recording_id}")
+@router.delete(
+    "/recordings/{recording_id}",
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503, success=contracts.Message),
+)
 def delete_recording(
     recording_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -339,7 +430,15 @@ def delete_recording(
 
 
 
-@router.post("/recordings/upload", status_code=201)
+@router.post(
+    "/recordings/upload",
+    status_code=201,
+    responses=api_responses(
+        400, 401, 403, 404, 409, 410, 413, 415, 422, 500, 502, 503,
+        success=contracts.RecordingUpload,
+        success_status=201,
+    ),
+)
 def upload_recording(
     file: UploadFile = File(...),
     duration: float | None = Query(default=None, ge=0),

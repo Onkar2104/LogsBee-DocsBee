@@ -1,3 +1,7 @@
+from app.api.openapi_responses import api_responses
+from app.schemas import response_contracts as contracts
+from fastapi import Response as OpenAPIResponse
+
 import logging
 import re
 import uuid
@@ -32,7 +36,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
 
-@router.get("/legal-catalog")
+@router.get(
+    "/legal-catalog",
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503, success=contracts.LegalCatalog),
+)
 def get_document_legal_catalog(user: LogsbeeUserContext = Depends(get_current_user)):
     return get_legal_catalog()
 
@@ -65,7 +72,14 @@ def _stage_version_content(db, document, version):
         return False
 
 
-@router.post("/{document_id}/export/docx")
+@router.post(
+    "/{document_id}/export/docx",
+    response_class=OpenAPIResponse,
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        binary=('application/vnd.openxmlformats-officedocument.wordprocessingml.document',),
+    ),
+)
 def export_document_docx(
     document_id: uuid.UUID,
     payload: dict,
@@ -101,7 +115,13 @@ def export_document_docx(
     )
 
 
-@router.post("/{document_id}/legal-draft-preflight")
+@router.post(
+    "/{document_id}/legal-draft-preflight",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.DraftPreflight,
+    ),
+)
 def legal_draft_preflight(
     document_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -124,7 +144,13 @@ def legal_draft_preflight(
     return assess_legal_draft_completeness(source, legal_context)
 
 
-@router.post("/{document_id}/format")
+@router.post(
+    "/{document_id}/format",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503, 504,
+        success=contracts.FormatResult,
+    ),
+)
 def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     document = DocumentService._get_visible_document(db, document_id, user)
     _require_format_edit_access(db, document, user)
@@ -249,7 +275,13 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
     }
 
 
-@router.post("/{document_id}/versions")
+@router.post(
+    "/{document_id}/versions",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.VersionCreated,
+    ),
+)
 def create_document_version(document_id: uuid.UUID, payload: dict, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     document = DocumentService._get_visible_document(db, document_id, user)
     _require_format_edit_access(db, document, user)
@@ -290,7 +322,13 @@ def create_document_version(document_id: uuid.UUID, payload: dict, db: Session =
     enqueue(db, DocumentFormatVersion, version.id)
     return {"id": version.id, "version_number": version.version_number, "content_json": version.content_json, "content_html": version.content_html, "legal_metadata": version.legal_metadata, "backup_status": version.backup_status, "created_at": version.created_at}
 
-@router.put("/{document_id}/versions/{version_id}")
+@router.put(
+    "/{document_id}/versions/{version_id}",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.VersionUpdated,
+    ),
+)
 def replace_document_version(document_id: uuid.UUID, version_id: uuid.UUID, payload: dict, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     document = DocumentService._get_visible_document(db, document_id, user)
     _require_format_edit_access(db, document, user)
@@ -331,7 +369,13 @@ def replace_document_version(document_id: uuid.UUID, version_id: uuid.UUID, payl
     enqueue(db, DocumentFormatVersion, version.id)
     return {"id": version.id, "version_number": version.version_number, "content_json": version.content_json, "content_html": version.content_html, "legal_metadata": version.legal_metadata, "backup_status": version.backup_status, "created_at": version.created_at, "updated_at": version.updated_at}
 
-@router.post("/{document_id}/versions/{version_id}/backup")
+@router.post(
+    "/{document_id}/versions/{version_id}/backup",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.VersionBackup,
+    ),
+)
 def backup_document_version(document_id: uuid.UUID, version_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     document = DocumentService._get_visible_document(db, document_id, user)
     if not DocumentService._can_manage(document, user):
@@ -365,7 +409,10 @@ def backup_document_version(document_id: uuid.UUID, version_id: uuid.UUID, db: S
         _stage_version_content(db, document, version)
     return {"backup_status": version.backup_status, "drive_web_view_link": version.drive_web_view_link}
 
-@router.get("/{document_id}/versions")
+@router.get(
+    "/{document_id}/versions",
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503, success=contracts.VersionList),
+)
 def list_document_versions(document_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     document = DocumentService._get_visible_document(db, document_id, user)
     versions = db.query(DocumentFormatVersion).filter(
@@ -387,7 +434,13 @@ def list_document_versions(document_id: uuid.UUID, db: Session = Depends(get_db)
     }
 
 
-@router.get("/{document_id}/versions/{version_id}")
+@router.get(
+    "/{document_id}/versions/{version_id}",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.VersionDetail,
+    ),
+)
 def get_document_version(document_id: uuid.UUID, version_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     document = DocumentService._get_visible_document(db, document_id, user)
     version = db.query(DocumentFormatVersion).filter(
@@ -423,7 +476,13 @@ def get_document_version(document_id: uuid.UUID, version_id: uuid.UUID, db: Sess
     }
 
 
-@router.patch("/{document_id}/active-version/{version_id}")
+@router.patch(
+    "/{document_id}/active-version/{version_id}",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.ActiveVersion,
+    ),
+)
 def set_active_document_version(document_id: uuid.UUID, version_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     document = DocumentService._get_visible_document(db, document_id, user)
     _require_format_edit_access(db, document, user)
@@ -443,12 +502,20 @@ def set_active_document_version(document_id: uuid.UUID, version_id: uuid.UUID, d
     return {"active_version_id": version.id, "version_number": version.version_number}
 
 
-@router.post("/", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def create_document(data: DocumentCreate, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return _document_response(db, DocumentService.create(db, data, user), user)
 
 
-@router.get("/")
+@router.get(
+    "/",
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503, success=contracts.DocumentPage),
+)
 def list_documents(
     scope: str = Query(default="my", pattern="^(my|shared|shared_by_me)$"),
     page: int = Query(default=1, ge=1),
@@ -466,7 +533,13 @@ def list_documents(
     )
 
 
-@router.get("/unassociated")
+@router.get(
+    "/unassociated",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.Page[contracts.UnassociatedDocument],
+    ),
+)
 def list_unassociated_documents(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
                                 search: str = Query("", max_length=200),
                                 db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
@@ -488,7 +561,13 @@ def list_unassociated_documents(page: int = Query(1, ge=1), page_size: int = Que
                            "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size<total, "has_previous": page>1}}
 
 
-@router.get("/trash")
+@router.get(
+    "/trash",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.Page[contracts.DocumentTrashItem],
+    ),
+)
 def list_document_trash(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=10, ge=1, le=100),
@@ -498,47 +577,95 @@ def list_document_trash(
     return DocumentService.list_trash(db, user, page, page_size)
 
 
-@router.get("/version-trash")
+@router.get(
+    "/version-trash",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.AllDeletedVersions,
+    ),
+)
 def list_all_deleted_document_versions(db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.list_all_deleted_versions(db, user)
 
 
-@router.post("/{document_id}/restore")
+@router.post(
+    "/{document_id}/restore",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.MessageId,
+    ),
+)
 def restore_document(document_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.restore_document(db, document_id, user)
 
 
-@router.delete("/{document_id}/permanent")
+@router.delete(
+    "/{document_id}/permanent",
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503, success=contracts.Message),
+)
 def permanently_delete_document(document_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.permanently_delete_document(db, document_id, user)
 
 
-@router.get("/{document_id}/version-trash")
+@router.get(
+    "/{document_id}/version-trash",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.DeletedVersions,
+    ),
+)
 def list_deleted_document_versions(document_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.list_deleted_versions(db, document_id, user)
 
 
-@router.delete("/{document_id}/versions/{version_id}")
+@router.delete(
+    "/{document_id}/versions/{version_id}",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.VersionTrashed,
+    ),
+)
 def delete_document_version(document_id: uuid.UUID, version_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.delete_version(db, document_id, version_id, user)
 
 
-@router.post("/{document_id}/versions/{version_id}/restore")
+@router.post(
+    "/{document_id}/versions/{version_id}/restore",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.MessageId,
+    ),
+)
 def restore_document_version(document_id: uuid.UUID, version_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.restore_version(db, document_id, version_id, user)
 
 
-@router.delete("/{document_id}/versions/{version_id}/permanent")
+@router.delete(
+    "/{document_id}/versions/{version_id}/permanent",
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503, success=contracts.Message),
+)
 def permanently_delete_document_version(document_id: uuid.UUID, version_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.permanently_delete_version(db, document_id, version_id, user)
 
 
-@router.get("/sharing-summary")
+@router.get(
+    "/sharing-summary",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.SharingSummary,
+    ),
+)
 def get_sharing_summary(db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.get_sharing_summary(db, user)
 
 
-@router.post("/{document_id}/backup")
+@router.post(
+    "/{document_id}/backup",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.DocumentBackup,
+    ),
+)
 def backup_document(document_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.backup(db, document_id, user)
 
@@ -581,54 +708,96 @@ def _document_response(db: Session, document, user) -> DocumentResponse:
     return response.model_copy(update=metadata)
 
 
-@router.get("/{document_id}", response_model=DocumentResponse)
+@router.get(
+    "/{document_id}",
+    response_model=DocumentResponse,
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503),
+)
 def get_document(document_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     document = DocumentService.get(db, document_id, user)
     return _document_response(db, document, user)
 
 
-@router.put("/{document_id}", response_model=DocumentResponse)
+@router.put(
+    "/{document_id}",
+    response_model=DocumentResponse,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def update_document(document_id: uuid.UUID, data: DocumentUpdate, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     document = DocumentService.update(db, document_id, data, user)
     return _document_response(db, document, user)
 
 
-@router.delete("/{document_id}")
+@router.delete(
+    "/{document_id}",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.TrashMessage,
+    ),
+)
 def delete_document(document_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.delete(db, document_id, user)
 
 
-@router.post("/{document_id}/shares", response_model=DocumentShareResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{document_id}/shares",
+    response_model=DocumentShareResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def share_document(document_id: uuid.UUID, data: DocumentShareCreate, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user), token: str = Depends(get_access_token)):
     return DocumentService.share(db, document_id, data.user_id, user, token)
 
 
-@router.post("/{document_id}/edit-requests", response_model=DocumentShareResponse)
+@router.post(
+    "/{document_id}/edit-requests",
+    response_model=DocumentShareResponse,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def request_edit_access(document_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.request_edit(db, document_id, user)
 
 
-@router.patch("/{document_id}/edit-requests/{target_user_id}", response_model=DocumentShareResponse)
+@router.patch(
+    "/{document_id}/edit-requests/{target_user_id}",
+    response_model=DocumentShareResponse,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def decide_edit_access(document_id: uuid.UUID, target_user_id: uuid.UUID, data: EditRequestDecision, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.decide_edit_request(db, document_id, target_user_id, data.decision, user)
 
 
-@router.get("/{document_id}/shares", response_model=list[DocumentShareResponse])
+@router.get(
+    "/{document_id}/shares",
+    response_model=list[DocumentShareResponse],
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503),
+)
 def list_document_shares(document_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.list_shares(db, document_id, user)
 
 
-@router.delete("/{document_id}/shares/{target_user_id}")
+@router.delete(
+    "/{document_id}/shares/{target_user_id}",
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503, success=contracts.Message),
+)
 def revoke_document_share(document_id: uuid.UUID, target_user_id: uuid.UUID, db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentService.revoke_share(db, document_id, target_user_id, user)
 
-@router.get("/{document_id}/association", response_model=DocumentAssociationResponse)
+@router.get(
+    "/{document_id}/association",
+    response_model=DocumentAssociationResponse,
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503),
+)
 def get_document_association(document_id: uuid.UUID, db: Session = Depends(get_db),
                              user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentAssociationService.get(db, user, document_id)
 
 
-@router.put("/{document_id}/association", response_model=DocumentAssociationResponse)
+@router.put(
+    "/{document_id}/association",
+    response_model=DocumentAssociationResponse,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def set_document_association(document_id: uuid.UUID, data: DocumentAssociation,
                              db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     return DocumentAssociationService.set(db, user, document_id, data)

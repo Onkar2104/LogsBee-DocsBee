@@ -93,3 +93,25 @@ Use the `env/` directory. Copy `env/.env.example` to `env/.env` and `env/.env.cr
 4. Send a receipt or consented reminder from disposable records and verify the queued message in the local worker or sink. Use `python -m pytest -q tests/test_external_email_client.py tests/test_reminder_schedule.py` for provider-free tests.
 
 The HTTP-triggered reminder job uses the API process settings. A standalone reminder job can inherit the application environment or receive explicit overrides in its CRON profile. Use the existing status ledger to review uncertain submissions and use the existing explicit resend flow for receipts. For manual rollback, restore `EMAIL_DELIVERY_MODE=internal` with the existing provider credentials and restart each email-sending process. Review pending centralized work during the switch.
+
+## API contracts for frontend developers
+
+Open Swagger at http://127.0.0.1:8080/docs or download the machine-readable OpenAPI document at http://127.0.0.1:8080/openapi.json. The configured API prefix remains unchanged.
+
+- The Responses section documents the existing successful JSON shapes, including nested objects, list items, nullable fields and the pagination shape specific to each endpoint.
+- Payment amounts are decimal **strings** in INR; display them as formatted currency without doing floating-point accounting. Payment summary fields can be absent depending on permissions and scope.
+- Handle HTTP status codes separately from response bodies. Most application errors have a string `detail`; a 422 may instead have a list of field validation issues. Readiness errors have a structured `detail`. Unhandled server or proxy/network errors may not be JSON; use a safe fallback message in the UI.
+- File download endpoints return binary data with a Content-Disposition header, not JSON. The Google Drive OAuth callback returns a browser redirect (307), not a JSON success envelope.
+- A 204 has no body. Permanent template deletion can also return 202 with `{"status":"queued"}` when Drive cleanup is queued.
+- The documented error examples are illustrative; actual detail text depends on the endpoint and circumstances. Do not match errors by message text or assume every listed status can occur in every request.
+- Internal scheduled-job routes remain excluded from Swagger. No supported public endpoint was removed.
+
+The existing public response models remain enabled. New models under `app/schemas/response_contracts.py` are attached using `responses=` metadata instead of enabling response-model filtering on previously untyped dictionary routes. The root and two health endpoints now have exact models matching their existing success payloads. No database migration or new environment variable is required.
+
+Run the contract tests without calling the endpoints:
+
+```powershell
+python -m pytest -q tests/test_openapi_response_contracts.py
+```
+
+For runtime compatibility, run the entire existing test suite in the normal development environment as well.

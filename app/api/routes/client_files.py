@@ -1,3 +1,7 @@
+from app.api.openapi_responses import api_responses
+from app.schemas import response_contracts as contracts
+from fastapi import Response as OpenAPIResponse
+
 import uuid
 import json
 import secrets
@@ -54,7 +58,13 @@ def get_item(db, user, client_id, file_id, permission, lock=False):
         raise HTTPException(404, "Supporting file not found.")
     return item, client
 
-@router.get("/{client_id}/files")
+@router.get(
+    "/{client_id}/files",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.Page[contracts.SupportingFile],
+    ),
+)
 def list_files(client_id: uuid.UUID, page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
                archived: Literal["active", "archived", "all"] = "active",
                case_id: uuid.UUID | None = None, db: Session = Depends(get_db), user=Depends(get_current_user)):
@@ -72,7 +82,15 @@ def list_files(client_id: uuid.UUID, page: int = Query(1, ge=1), page_size: int 
     return {"items": [metadata(row) for row in rows], "pagination": {"page": page, "page_size": page_size,
         "total_records": total, "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size < total, "has_previous": page > 1}}
 
-@router.post("/{client_id}/files", status_code=201)
+@router.post(
+    "/{client_id}/files",
+    status_code=201,
+    responses=api_responses(
+        401, 403, 404, 409, 413, 415, 422, 500, 502, 503,
+        success=contracts.SupportingFile,
+        success_status=201,
+    ),
+)
 def upload(client_id: uuid.UUID, file: UploadFile = File(...),
            category: Literal["identity", "address", "certificate", "agreement", "evidence", "other"] = Form("other"),
            case_id: uuid.UUID | None = Form(None), db: Session = Depends(get_db), user=Depends(get_current_user)):
@@ -121,7 +139,14 @@ def upload(client_id: uuid.UUID, file: UploadFile = File(...),
     db.refresh(item)
     return metadata(item)
 
-@router.get("/{client_id}/files/{file_id}/download")
+@router.get(
+    "/{client_id}/files/{file_id}/download",
+    response_class=OpenAPIResponse,
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        binary=('application/pdf', 'image/jpeg', 'image/png'),
+    ),
+)
 def download(client_id: uuid.UUID, file_id: uuid.UUID, db: Session = Depends(get_db), user=Depends(get_current_user)):
     item, _ = get_item(db, user, client_id, file_id, "client_files.view")
     if item.is_archived:
@@ -133,7 +158,13 @@ def download(client_id: uuid.UUID, file_id: uuid.UUID, db: Session = Depends(get
     return Response(raw, media_type=item.mime_type, headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(item.filename, safe=""),
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
-@router.post("/{client_id}/files/{file_id}/{action}")
+@router.post(
+    "/{client_id}/files/{file_id}/{action}",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.SupportingFile,
+    ),
+)
 def archive(client_id: uuid.UUID, file_id: uuid.UUID, action: Literal["archive", "restore"],
             db: Session = Depends(get_db), user=Depends(get_current_user)):
     item, client = get_item(db, user, client_id, file_id, "client_files.manage", True)

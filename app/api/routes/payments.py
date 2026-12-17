@@ -1,3 +1,7 @@
+from app.api.openapi_responses import api_responses
+from app.schemas import response_contracts as contracts
+from fastapi import Response as OpenAPIResponse
+
 import logging
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, HTTPException
@@ -12,30 +16,61 @@ from app.models.payment import PaymentTransaction
 
 router = APIRouter(tags=["Payments"])
 
-@router.post("/payments/fees", status_code=201)
+@router.post(
+    "/payments/fees",
+    status_code=201,
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.FeeCreated,
+        success_status=201,
+    ),
+)
 def create_fee(data: FeeCreate, db: Session = Depends(get_db), user=Depends(get_current_user)):
     fee = PaymentService.create_fee(db, user, data)
     return {"id": fee.id, "agreed_amount": str(fee.agreed_amount)}
 
-@router.post("/payments/transactions", status_code=201)
+@router.post(
+    "/payments/transactions",
+    status_code=201,
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.PaymentRecorded,
+        success_status=201,
+    ),
+)
 def record_payment(data: PaymentCreate, db: Session = Depends(get_db), user=Depends(get_current_user)):
     tx = PaymentService.record(db, user, data)
     return {"id": tx.id, "amount": str(tx.amount)}
 
-@router.get("/payments/summary")
+@router.get(
+    "/payments/summary",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.PaymentSummary),
+)
 def organization_summary(db: Session = Depends(get_db), user=Depends(get_current_user)):
     PaymentAccessService.require_admin(user, "payments.reports.view")
     return PaymentSummaryService.summary(db, user)
 
-@router.get("/clients/{client_id}/payments")
+@router.get(
+    "/clients/{client_id}/payments",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.PaymentSummary),
+)
 def client_summary(client_id: UUID, db: Session = Depends(get_db), user=Depends(get_current_user)):
     return PaymentSummaryService.summary(db, user, client_id=client_id)
 
-@router.get("/cases/{case_id}/payments")
+@router.get(
+    "/cases/{case_id}/payments",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.PaymentSummary),
+)
 def case_summary(case_id: UUID, db: Session = Depends(get_db), user=Depends(get_current_user)):
     return PaymentSummaryService.summary(db, user, case_id=case_id)
 
-@router.get("/payments/transactions")
+@router.get(
+    "/payments/transactions",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.Page[contracts.PaymentHistoryItem],
+    ),
+)
 def history(client_id: UUID | None = None, page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100), db: Session = Depends(get_db), user=Depends(get_current_user)):
     account_id, _ = PaymentAccessService.require_admin(user, "payments.view")
     q = db.query(PaymentTransaction).filter_by(account_id=account_id)
@@ -58,15 +93,32 @@ from app.services.case_service import CaseService
 def hearing_response(row):
     return {"id": row.id, "case_id": row.case_id, "hearing_date": row.hearing_date, "status": row.status, "notes": row.notes}
 
-@router.post("/cases/{case_id}/hearings", status_code=201)
+@router.post(
+    "/cases/{case_id}/hearings",
+    status_code=201,
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.Hearing,
+        success_status=201,
+    ),
+)
 def create_hearing(case_id: UUID, data: HearingCreate, db: Session = Depends(get_db), user=Depends(get_current_user)):
     return hearing_response(PaymentEventService.create_hearing(db, user, case_id, data))
 
-@router.patch("/cases/{case_id}/hearings/{hearing_id}")
+@router.patch(
+    "/cases/{case_id}/hearings/{hearing_id}",
+    responses=api_responses(401, 403, 404, 409, 422, 500, 502, 503, success=contracts.Hearing),
+)
 def update_hearing(case_id: UUID, hearing_id: UUID, data: HearingUpdate, db: Session = Depends(get_db), user=Depends(get_current_user)):
     return hearing_response(PaymentEventService.update_hearing(db, user, case_id, hearing_id, data))
 
-@router.get("/cases/{case_id}/hearings")
+@router.get(
+    "/cases/{case_id}/hearings",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.Page[contracts.Hearing],
+    ),
+)
 def list_hearings(case_id: UUID, page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     case, _ = CaseService.get_visible(db, user, case_id)
     q = db.query(CaseHearing).filter_by(account_id=case.account_id, client_id=case.client_id, case_id=case.id)
@@ -74,7 +126,10 @@ def list_hearings(case_id: UUID, page: int = Query(1, ge=1), db: Session = Depen
     rows = q.order_by(CaseHearing.hearing_date.desc(), CaseHearing.id.desc()).offset((page-1)*10).limit(10).all()
     return {"items": [hearing_response(x) for x in rows], "pagination": {"page":page,"page_size":10,"total_records":total,"total_pages":(total+9)//10,"has_next":page*10<total,"has_previous":page>1}}
 
-@router.post("/cases/{case_id}/payments/confirm-completion")
+@router.post(
+    "/cases/{case_id}/payments/confirm-completion",
+    responses=api_responses(401, 403, 404, 409, 422, 500, 502, 503, success=contracts.Confirmed),
+)
 def confirm_completion(case_id: UUID, db: Session = Depends(get_db), user=Depends(get_current_user)):
     return PaymentEventService.confirm_completion(db, user, case_id)
 
@@ -85,7 +140,15 @@ from app.services.client_service import ClientService
 def expense_response(row):
     return {"id":row.id,"client_id":row.client_id,"case_id":row.case_id,"category":row.category,"description":row.description,"amount":str(row.amount),"expense_date":row.expense_date,"due_date":row.due_date,"is_billable":row.is_billable}
 
-@router.post("/payments/expenses", status_code=201)
+@router.post(
+    "/payments/expenses",
+    status_code=201,
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.Expense,
+        success_status=201,
+    ),
+)
 def create_expense(data: ExpenseCreate, db: Session = Depends(get_db), user=Depends(get_current_user)):
     return expense_response(PaymentService.create_expense(db, user, data))
 
@@ -99,12 +162,24 @@ def expense_list(db, user, page, client_id=None, case_id=None):
     rows = q.order_by(ClientExpense.expense_date.desc(), ClientExpense.id.desc()).offset((page-1)*10).limit(10).all()
     return {"items":[expense_response(x) for x in rows],"pagination":{"page":page,"page_size":10,"total_records":total,"total_pages":(total+9)//10,"has_next":page*10<total,"has_previous":page>1}}
 
-@router.get("/clients/{client_id}/expenses")
+@router.get(
+    "/clients/{client_id}/expenses",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.Page[contracts.Expense],
+    ),
+)
 def client_expenses(client_id: UUID, page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     ClientService.get_visible(db, user, client_id)
     return expense_list(db,user,page,client_id=client_id)
 
-@router.get("/cases/{case_id}/expenses")
+@router.get(
+    "/cases/{case_id}/expenses",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.Page[contracts.Expense],
+    ),
+)
 def case_expenses(case_id: UUID, page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     CaseService.get_visible(db,user,case_id)
     return expense_list(db,user,page,case_id=case_id)
@@ -115,14 +190,23 @@ class ReversePayment(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reason: str = Field(min_length=3, max_length=2000)
 
-@router.post("/payments/transactions/{transaction_id}/reverse")
+@router.post(
+    "/payments/transactions/{transaction_id}/reverse",
+    responses=api_responses(401, 403, 404, 409, 422, 500, 502, 503, success=contracts.Reversal),
+)
 def reverse_payment(transaction_id: UUID, data: ReversePayment, db: Session = Depends(get_db), user=Depends(get_current_user)):
     tx = PaymentService.reverse(db, user, transaction_id, data.reason)
     return {"id":tx.id,"reversed_at":tx.reversed_at,"reversed_by":tx.reversed_by,"reversal_reason":tx.reversal_reason}
 
 from app.schemas.payment import CreditAllocate
 
-@router.post("/payments/transactions/{transaction_id}/allocate-credit")
+@router.post(
+    "/payments/transactions/{transaction_id}/allocate-credit",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.CreditAllocated,
+    ),
+)
 def allocate_credit(transaction_id: UUID, data: CreditAllocate, db: Session = Depends(get_db), user=Depends(get_current_user)):
     return PaymentService.allocate_credit(db, user, transaction_id, data)
 
@@ -142,7 +226,15 @@ class FeeAdjustmentCreate(BaseModel):
             raise ValueError("Adjustment cannot be zero.")
         return self
 
-@router.post("/payments/adjustments", status_code=201)
+@router.post(
+    "/payments/adjustments",
+    status_code=201,
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.FeeAdjusted,
+        success_status=201,
+    ),
+)
 def adjust_fee(data: FeeAdjustmentCreate, db: Session = Depends(get_db), user=Depends(get_current_user)):
     return PaymentService.adjust_fee(db,user,data)
 
@@ -150,7 +242,13 @@ from sqlalchemy import func
 from app.models.payment import FeeAgreement, PaymentAllocation, PaymentInstallment
 from app.models.payment_adjustment import PaymentAdjustment
 
-@router.get("/payments/adjustments")
+@router.get(
+    "/payments/adjustments",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.NextPage[contracts.FeeAdjustment],
+    ),
+)
 def adjustment_history(fee_agreement_id: UUID, page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     account_id, _ = PaymentAccessService.require_admin(user)
     fee = db.query(FeeAgreement).filter_by(account_id=account_id,id=fee_agreement_id).one_or_none()
@@ -160,7 +258,13 @@ def adjustment_history(fee_agreement_id: UUID, page: int = Query(1, ge=1), db: S
     rows = q.order_by(PaymentAdjustment.created_at.desc(),PaymentAdjustment.id.desc()).offset((page-1)*10).limit(11).all()
     return {"items":[{"id":x.id,"amount":str(x.amount),"reason":x.reason,"actor_id":x.actor_id,"created_at":x.created_at} for x in rows[:10]],"pagination":{"page":page,"has_next":len(rows)>10}}
 
-@router.get("/payments/targets")
+@router.get(
+    "/payments/targets",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.ShortPage[contracts.PaymentTarget],
+    ),
+)
 def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Query("fee", pattern="^(fee|expense)$"), page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     ClientService.get_visible(db, user, client_id)
     model = FeeAgreement if kind == "fee" else ClientExpense
@@ -186,7 +290,10 @@ def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Qu
 from datetime import date, datetime, timedelta, timezone
 from app.models.client import Client
 
-@router.get("/payments/collections")
+@router.get(
+    "/payments/collections",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.Collections),
+)
 def monthly_collections(db: Session = Depends(get_db), user=Depends(get_current_user)):
     account_id, _ = PaymentAccessService.require_admin(user, "payments.reports.view")
     today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
@@ -201,7 +308,13 @@ def monthly_collections(db: Session = Depends(get_db), user=Depends(get_current_
         items.append({"month":start.strftime("%Y-%m"),"received":str(amount)})
     return {"currency":"INR","items":items}
 
-@router.get("/payments/client-balances")
+@router.get(
+    "/payments/client-balances",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.ShortPage[contracts.ClientBalance],
+    ),
+)
 def client_balances(page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     account_id, _ = PaymentAccessService.require_admin(user, "payments.reports.view")
     q = db.query(Client).filter(Client.account_id == account_id)
@@ -210,7 +323,13 @@ def client_balances(page: int = Query(1, ge=1), db: Session = Depends(get_db), u
     return {"items":[{"client_id":row.id,"name":" ".join(filter(None,[row.first_name,row.last_name])),**PaymentSummaryService.summary(db,user,client_id=row.id)} for row in rows],
             "pagination":{"page":page,"total_pages":(total+9)//10,"has_next":page*10<total}}
 
-@router.get("/payments/expenses")
+@router.get(
+    "/payments/expenses",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.Page[contracts.Expense],
+    ),
+)
 def organization_expenses(page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     PaymentAccessService.require_admin(user, "payments.reports.view")
     return expense_list(db,user,page)
@@ -262,22 +381,37 @@ def due_report_for_account(db, account_id, page, overdue, days=30, *, all_rows=F
     return {"as_of":today,"currency":"INR","total_outstanding":str(sum((Decimal(row["outstanding"]) for row in rows), Decimal("0"))),
             "items":rows[(page-1)*10:page*10],"pagination":{"page":page,"page_size":10,"total_records":total,"total_pages":(total+9)//10,"has_next":page*10<total,"has_previous":page>1}}
 
-@router.get("/payments/upcoming")
+@router.get(
+    "/payments/upcoming",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.DueReport),
+)
 def upcoming_payments(page: int = Query(1, ge=1), days: int = Query(30, ge=0, le=365), db: Session = Depends(get_db), user=Depends(get_current_user)):
     return due_report(db,user,page,False,days)
 
-@router.get("/payments/overdue")
+@router.get(
+    "/payments/overdue",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.DueReport),
+)
 def overdue_payments(page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     return due_report(db,user,page,True)
 
 from app.services.payment_receipt_service import PaymentReceiptService
 
-@router.post("/payments/transactions/{transaction_id}/receipt")
+@router.post(
+    "/payments/transactions/{transaction_id}/receipt",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.ReceiptIssued,
+    ),
+)
 def issue_receipt(transaction_id: UUID, db: Session = Depends(get_db), user=Depends(get_current_user)):
     row = PaymentReceiptService.issue(db,user,transaction_id)
     return {"id":row.id,"receipt_number":row.receipt_number,"issued_at":row.created_at}
 
-@router.get("/payments/receipts/{receipt_id}")
+@router.get(
+    "/payments/receipts/{receipt_id}",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.Receipt),
+)
 def get_receipt(receipt_id: UUID, db: Session = Depends(get_db), user=Depends(get_current_user)):
     row = PaymentReceiptService.get(db,user,receipt_id)
     tx = db.query(PaymentTransaction).filter_by(account_id=row.account_id,client_id=row.client_id,id=row.transaction_id).one()
@@ -286,7 +420,11 @@ def get_receipt(receipt_id: UUID, db: Session = Depends(get_db), user=Depends(ge
 from fastapi.responses import Response
 from app.services.payment_receipt_pdf import render_receipt
 
-@router.get("/payments/receipts/{receipt_id}/download")
+@router.get(
+    "/payments/receipts/{receipt_id}/download",
+    response_class=OpenAPIResponse,
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, binary=('application/pdf',)),
+)
 def download_receipt(receipt_id: UUID, db: Session = Depends(get_db), user=Depends(get_current_user)):
     row = PaymentReceiptService.get(db,user,receipt_id)
     tx = db.query(PaymentTransaction).filter_by(account_id=row.account_id,client_id=row.client_id,id=row.transaction_id).one()
@@ -330,7 +468,11 @@ class ReceiptEmailHistoryResponse(BaseModel):
 def email_attempt_result(row):
     return {"id":row.id,"recipient":row.recipient,"status":row.status,"created_at":row.created_at}
 
-@router.get("/payments/receipts/{receipt_id}/email-history", response_model=ReceiptEmailHistoryResponse)
+@router.get(
+    "/payments/receipts/{receipt_id}/email-history",
+    response_model=ReceiptEmailHistoryResponse,
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503),
+)
 def receipt_email_history(receipt_id: UUID, page: int = Query(1,ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     receipt = PaymentReceiptService.get(db,user,receipt_id)
     client = db.query(Client).filter_by(account_id=receipt.account_id,id=receipt.client_id).one()
@@ -345,6 +487,7 @@ def receipt_email_history(receipt_id: UUID, page: int = Query(1,ge=1), db: Sessi
     response_model=ReceiptEmailAttemptResponse,
     summary="Submit a payment receipt email",
     description="Acceptance means the configured transport accepted the PDF receipt for delivery.",
+    responses=api_responses(401, 403, 404, 409, 422, 500, 502, 503),
 )
 def send_receipt(receipt_id: UUID, data: ReceiptSendRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
     account_id,actor = PaymentAccessService.require_admin(user,"payments.receipts.send")
@@ -392,7 +535,13 @@ def notification_scope(db,user):
     account_id, actor = PaymentAccessService.require_admin(user,"payments.reports.view")
     return account_id, actor, db.query(PaymentNotification).filter_by(account_id=account_id,user_id=actor)
 
-@router.post("/payments/notifications/refresh")
+@router.post(
+    "/payments/notifications/refresh",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.NotificationRefresh,
+    ),
+)
 def refresh_notifications(db: Session = Depends(get_db), user=Depends(get_current_user)):
     account_id, actor, q = notification_scope(db,user)
     count = generate_notifications(db,account_id,actor)
@@ -417,7 +566,10 @@ def generate_notifications(db,account_id,actor):
         count += result.rowcount
     return count
 
-@router.get("/payments/notifications")
+@router.get(
+    "/payments/notifications",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.PaymentNotices),
+)
 def list_payment_notifications(page: int = Query(1,ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
     _,_,q = notification_scope(db,user)
     total = q.count()
@@ -425,14 +577,20 @@ def list_payment_notifications(page: int = Query(1,ge=1), db: Session = Depends(
     rows = q.order_by(PaymentNotification.created_at.desc(),PaymentNotification.id.desc()).offset((page-1)*10).limit(10).all()
     return {"items":[{"id":x.id,"payload":x.payload,"created_at":x.created_at,"read_at":x.read_at} for x in rows],"unread":unread,"pagination":{"page":page,"total_pages":(total+9)//10,"has_next":page*10<total}}
 
-@router.patch("/payments/notifications/read-all")
+@router.patch(
+    "/payments/notifications/read-all",
+    responses=api_responses(401, 403, 404, 409, 422, 500, 502, 503, success=contracts.Updated),
+)
 def read_all_payment_notifications(db: Session = Depends(get_db), user=Depends(get_current_user)):
     _,_,q = notification_scope(db,user)
     count = q.filter(PaymentNotification.read_at.is_(None)).update({PaymentNotification.read_at:datetime.now(timezone.utc)},synchronize_session=False)
     db.commit()
     return {"updated":count}
 
-@router.patch("/payments/notifications/{notification_id}/read")
+@router.patch(
+    "/payments/notifications/{notification_id}/read",
+    responses=api_responses(401, 403, 404, 409, 422, 500, 502, 503, success=contracts.ReadNotice),
+)
 def read_payment_notification(notification_id: UUID, db: Session = Depends(get_db), user=Depends(get_current_user)):
     _,_,q = notification_scope(db,user)
     row = q.filter_by(id=notification_id).one_or_none()
@@ -476,12 +634,21 @@ def reminder_settings_response(db,account_id):
     return {**reminder_preferences(db,account_id),"timezone":"Asia/Kolkata",
             "provider_ready":ready,"external_delivery_ready":any(ready.values())}
 
-@router.get("/payments/settings")
+@router.get(
+    "/payments/settings",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.ReminderSettings),
+)
 def get_reminder_settings(db: Session = Depends(get_db),user=Depends(get_current_user)):
     account_id,_ = PaymentAccessService.require_admin(user,"payments.reminders.manage")
     return reminder_settings_response(db,account_id)
 
-@router.put("/payments/settings")
+@router.put(
+    "/payments/settings",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.ReminderSettings,
+    ),
+)
 def update_reminder_settings(data: ReminderSettingsRequest,db: Session = Depends(get_db),user=Depends(get_current_user)):
     account_id,actor = PaymentAccessService.require_admin(user,"payments.reminders.manage")
     values = data.model_dump()
@@ -512,12 +679,18 @@ def consent_client(db,user,client_id,lock=False):
         raise HTTPException(404,"Client not found.")
     return client,actor
 
-@router.get("/clients/{client_id}/reminder-consent")
+@router.get(
+    "/clients/{client_id}/reminder-consent",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.ConsentChannels),
+)
 def get_client_consent(client_id: UUID,db: Session=Depends(get_db),user=Depends(get_current_user)):
     client,_ = consent_client(db,user,client_id)
     return {"channels":[consent_state(db,client,c) for c in ("email","whatsapp")]}
 
-@router.put("/clients/{client_id}/reminder-consent")
+@router.put(
+    "/clients/{client_id}/reminder-consent",
+    responses=api_responses(401, 403, 404, 409, 422, 500, 502, 503, success=contracts.ConsentState),
+)
 def record_client_consent(client_id: UUID,data: ConsentRequest,db: Session=Depends(get_db),user=Depends(get_current_user)):
     client,actor = consent_client(db,user,client_id,True)
     recipient = registered_recipient(client,data.channel)
@@ -531,7 +704,13 @@ def record_client_consent(client_id: UUID,data: ConsentRequest,db: Session=Depen
     db.commit()
     return result
 
-@router.get("/clients/{client_id}/reminder-consent/history")
+@router.get(
+    "/clients/{client_id}/reminder-consent/history",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.ShortPage[contracts.ConsentHistory],
+    ),
+)
 def client_consent_history(client_id: UUID,page: int=Query(1,ge=1),db: Session=Depends(get_db),user=Depends(get_current_user)):
     client,_ = consent_client(db,user,client_id)
     q = db.query(ReminderConsent).filter_by(account_id=client.account_id,client_id=client.id)
@@ -558,7 +737,13 @@ class WhatsAppReminderRequest(BaseModel):
     obligation_id: UUID
     recipient: str = Field(pattern=r"^\+[1-9][0-9]{7,14}$")
 
-@router.post("/payments/reminders/email/preview")
+@router.post(
+    "/payments/reminders/email/preview",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.ReminderPreview,
+    ),
+)
 def preview_email_reminder(data: ManualReminderRequest, db: Session=Depends(get_db), user=Depends(get_current_user)):
     account_id,_ = PaymentAccessService.require_admin(user,"payments.reminders.manage")
     if not reminder_email_ready() or not reminder_preferences(db,account_id)["email_enabled"]:
@@ -590,11 +775,18 @@ class ReminderEmailAttemptResponse(BaseModel):
     response_model=ReminderEmailAttemptResponse,
     summary="Submit a consented payment reminder email",
     description="Acceptance means the configured transport accepted the reminder for delivery.",
+    responses=api_responses(401, 403, 404, 409, 422, 500, 502, 503),
 )
 def manual_email_reminder(data: ManualReminderRequest,db: Session=Depends(get_db),user=Depends(get_current_user)):
     return deliver_manual_reminder(data,db,user,"email")
 
-@router.post("/payments/reminders/whatsapp")
+@router.post(
+    "/payments/reminders/whatsapp",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.ReminderAttempt,
+    ),
+)
 def manual_whatsapp_reminder(data: WhatsAppReminderRequest,db: Session=Depends(get_db),user=Depends(get_current_user)):
     return deliver_manual_reminder(data,db,user,"whatsapp")
 
@@ -646,7 +838,13 @@ def deliver_manual_reminder(data,db,user,channel):
     db.commit()
     return {"id":attempt.id,"status":attempt.status}
 
-@router.get("/payments/reminders/history")
+@router.get(
+    "/payments/reminders/history",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.ShortPage[contracts.ReminderHistory],
+    ),
+)
 def reminder_delivery_history(page: int=Query(1,ge=1),db: Session=Depends(get_db),user=Depends(get_current_user)):
     account_id,_ = PaymentAccessService.require_admin(user,"payments.reminders.manage")
     q = db.query(ReminderDelivery).filter_by(account_id=account_id)

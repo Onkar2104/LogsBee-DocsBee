@@ -1,3 +1,6 @@
+from app.api.openapi_responses import api_responses
+from app.schemas import response_contracts as contracts
+
 import uuid
 from typing import Literal
 from fastapi import APIRouter, Depends, Query, HTTPException
@@ -11,7 +14,11 @@ from app.services.case_service import CaseService
 
 router = APIRouter(tags=["Cases"])
 
-@router.get("/cases", response_model=CaseListResponse)
+@router.get(
+    "/cases",
+    response_model=CaseListResponse,
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503),
+)
 def all_cases(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
               search: str | None = Query(None, max_length=255), status: CaseStatus | None = None,
               archived: Literal["active", "archived", "all"] = "active",
@@ -25,7 +32,12 @@ def all_cases(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=10
 
 
 
-@router.post("/clients/{client_id}/cases", response_model=CaseCreationResponse, status_code=201)
+@router.post(
+    "/clients/{client_id}/cases",
+    response_model=CaseCreationResponse,
+    status_code=201,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def create_case(client_id: uuid.UUID, data: CaseCreationRequest, db: Session = Depends(get_db),
                 user: LogsbeeUserContext = Depends(get_current_user),
                 access_token: str = Depends(get_access_token)):
@@ -36,7 +48,13 @@ def create_case(client_id: uuid.UUID, data: CaseCreationRequest, db: Session = D
     return result
 
 
-@router.post("/clients/{client_id}/cases/template-prepare")
+@router.post(
+    "/clients/{client_id}/cases/template-prepare",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503, 504,
+        success=contracts.TemplatePrepared,
+    ),
+)
 def prepare_case_template(client_id: uuid.UUID, data: CaseCreationRequest,
                           method: Literal["ai"] = Query("ai"),
                           db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
@@ -44,7 +62,13 @@ def prepare_case_template(client_id: uuid.UUID, data: CaseCreationRequest,
     return CaseTemplateAnalysis.prepare(db, user, client_id, data, method)
 
 
-@router.post("/clients/{client_id}/cases/template-preview")
+@router.post(
+    "/clients/{client_id}/cases/template-preview",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.CasePreview,
+    ),
+)
 def preview_case(client_id: uuid.UUID, data: CaseCreationRequest, db: Session = Depends(get_db),
                  user: LogsbeeUserContext = Depends(get_current_user)):
     from app.services.case_creation_preview import CaseCreationPreview
@@ -53,7 +77,11 @@ def preview_case(client_id: uuid.UUID, data: CaseCreationRequest, db: Session = 
     return CaseCreationPreview.prepare(db, user, client_id, data)
 
 
-@router.get("/clients/{client_id}/cases", response_model=CaseListResponse)
+@router.get(
+    "/clients/{client_id}/cases",
+    response_model=CaseListResponse,
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503),
+)
 def list_cases(client_id: uuid.UUID, page: int = Query(1, ge=1),
                page_size: int = Query(10, ge=1, le=100),
                search: str | None = Query(None, max_length=255),
@@ -63,31 +91,53 @@ def list_cases(client_id: uuid.UUID, page: int = Query(1, ge=1),
     return CaseService.list(db, user, client_id, page, page_size, search, status, archived)
 
 
-@router.get("/cases/{case_id}", response_model=CaseResponse)
+@router.get(
+    "/cases/{case_id}",
+    response_model=CaseResponse,
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503),
+)
 def get_case(case_id: uuid.UUID, db: Session = Depends(get_db),
              user: LogsbeeUserContext = Depends(get_current_user)):
     return CaseService.get_visible(db, user, case_id)[0]
 
 
-@router.patch("/cases/{case_id}", response_model=CaseResponse)
+@router.patch(
+    "/cases/{case_id}",
+    response_model=CaseResponse,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def update_case(case_id: uuid.UUID, data: CaseUpdate, db: Session = Depends(get_db),
                 user: LogsbeeUserContext = Depends(get_current_user)):
     return CaseService.update(db, user, case_id, data)
 
 
-@router.post("/cases/{case_id}/archive", response_model=CaseResponse)
+@router.post(
+    "/cases/{case_id}/archive",
+    response_model=CaseResponse,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def archive_case(case_id: uuid.UUID, db: Session = Depends(get_db),
                  user: LogsbeeUserContext = Depends(get_current_user)):
     return CaseService.set_archived(db, user, case_id, True)
 
 
-@router.post("/cases/{case_id}/restore", response_model=CaseResponse)
+@router.post(
+    "/cases/{case_id}/restore",
+    response_model=CaseResponse,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def restore_case(case_id: uuid.UUID, db: Session = Depends(get_db),
                  user: LogsbeeUserContext = Depends(get_current_user)):
     return CaseService.set_archived(db, user, case_id, False)
 
 
-@router.get("/cases/{case_id}/documents")
+@router.get(
+    "/cases/{case_id}/documents",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.Page[contracts.LinkedDocumentResponse],
+    ),
+)
 def list_case_documents(case_id: uuid.UUID, page: int = Query(1, ge=1),
                         page_size: int = Query(10, ge=1, le=100),
                         db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
@@ -96,7 +146,13 @@ def list_case_documents(case_id: uuid.UUID, page: int = Query(1, ge=1),
     return DocumentAssociationService.list(db, user, case.client_id, case_id, page, page_size)
 
 
-@router.get("/cases/{case_id}/assignments")
+@router.get(
+    "/cases/{case_id}/assignments",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.Page[contracts.CaseAssignment],
+    ),
+)
 def list_case_assignments(case_id: uuid.UUID, page: int = Query(1, ge=1),
                           page_size: int = Query(10, ge=1, le=100),
                           db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
@@ -110,7 +166,11 @@ def list_case_assignments(case_id: uuid.UUID, page: int = Query(1, ge=1),
                            "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size<total, "has_previous": page>1}}
 
 
-@router.put("/cases/{case_id}/assignments/{user_id}", status_code=204)
+@router.put(
+    "/cases/{case_id}/assignments/{user_id}",
+    status_code=204,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def assign_lawyer(case_id: uuid.UUID, user_id: uuid.UUID,
                   db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user),
                   access_token: str = Depends(get_access_token)):
@@ -134,7 +194,11 @@ def assign_lawyer(case_id: uuid.UUID, user_id: uuid.UUID,
     return Response(status_code=204)
 
 
-@router.delete("/cases/{case_id}/assignments/{user_id}", status_code=204)
+@router.delete(
+    "/cases/{case_id}/assignments/{user_id}",
+    status_code=204,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def remove_lawyer(case_id: uuid.UUID, user_id: uuid.UUID,
                   db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
     from app.models.client import CaseAssignment
@@ -155,14 +219,26 @@ class CaseTemplateDetailsUpdate(BaseModel):
     values: dict[str, InputValue] = Field(max_length=200)
 
 
-@router.get("/cases/{case_id}/template-details")
+@router.get(
+    "/cases/{case_id}/template-details",
+    responses=api_responses(
+        401, 403, 404, 410, 422, 500, 502, 503,
+        success=contracts.CaseTemplateState,
+    ),
+)
 def get_template_details(case_id: uuid.UUID, db: Session = Depends(get_db),
                          user: LogsbeeUserContext = Depends(get_current_user)):
     from app.services.case_template_completion import CaseTemplateCompletion
     return CaseTemplateCompletion.inspect(db, user, case_id)
 
 
-@router.patch("/cases/{case_id}/template-details")
+@router.patch(
+    "/cases/{case_id}/template-details",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.CaseTemplateState,
+    ),
+)
 def update_template_details(case_id: uuid.UUID, data: CaseTemplateDetailsUpdate,
                             db: Session = Depends(get_db),
                             user: LogsbeeUserContext = Depends(get_current_user)):
@@ -176,7 +252,13 @@ class TemplateRefreshRequest(BaseModel):
     preserve_manual_edits: bool = False
 
 
-@router.post("/cases/{case_id}/template-refresh")
+@router.post(
+    "/cases/{case_id}/template-refresh",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.CaseTemplateCompleted,
+    ),
+)
 def refresh_template_document(case_id: uuid.UUID, data: TemplateRefreshRequest, db: Session = Depends(get_db),
                               user: LogsbeeUserContext = Depends(get_current_user)):
     from app.services.case_template_completion import CaseTemplateCompletion
@@ -188,14 +270,24 @@ def refresh_template_document(case_id: uuid.UUID, data: TemplateRefreshRequest, 
     return result
 
 
-@router.post("/cases/{case_id}/finalize")
+@router.post(
+    "/cases/{case_id}/finalize",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503,
+        success=contracts.CaseTemplateCompleted,
+    ),
+)
 def finalize_case(case_id: uuid.UUID, db: Session = Depends(get_db),
                   user: LogsbeeUserContext = Depends(get_current_user)):
     from app.services.case_template_completion import CaseTemplateCompletion
     return CaseTemplateCompletion.complete(db, user, case_id, finalize=True)
 
 
-@router.get("/cases/{case_id}/supporting-templates", response_model=TemplateListResponse)
+@router.get(
+    "/cases/{case_id}/supporting-templates",
+    response_model=TemplateListResponse,
+    responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503),
+)
 def list_supporting_templates(
     case_id: uuid.UUID,
     page: int = Query(1, ge=1, le=100000),
@@ -244,7 +336,13 @@ class CaseDocumentCreated(BaseModel):
     document_id: uuid.UUID
 
 
-@router.post("/cases/{case_id}/supporting-documents/prepare")
+@router.post(
+    "/cases/{case_id}/supporting-documents/prepare",
+    responses=api_responses(
+        401, 403, 404, 409, 410, 422, 500, 502, 503, 504,
+        success=contracts.TemplatePrepared,
+    ),
+)
 def prepare_supporting_template(case_id: uuid.UUID, data: SupportingDocumentPreviewRequest,
                                 method: Literal["ai"] = Query("ai"),
                                 db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
@@ -252,7 +350,11 @@ def prepare_supporting_template(case_id: uuid.UUID, data: SupportingDocumentPrev
     return CaseTemplateAnalysis.prepare_supporting(db, user, case_id, data.template_id, data.version_id, method)
 
 
-@router.post("/cases/{case_id}/supporting-documents/preview", response_model=TemplatePreviewResponse)
+@router.post(
+    "/cases/{case_id}/supporting-documents/preview",
+    response_model=TemplatePreviewResponse,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def preview_supporting_document(case_id: uuid.UUID, data: SupportingDocumentPreviewRequest,
                                 db: Session = Depends(get_db),
                                 user: LogsbeeUserContext = Depends(get_current_user)):
@@ -261,7 +363,12 @@ def preview_supporting_document(case_id: uuid.UUID, data: SupportingDocumentPrev
                                          data.version_id, data.values)
 
 
-@router.post("/cases/{case_id}/supporting-documents", response_model=CaseDocumentCreated, status_code=201)
+@router.post(
+    "/cases/{case_id}/supporting-documents",
+    response_model=CaseDocumentCreated,
+    status_code=201,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def create_supporting_document(case_id: uuid.UUID, data: SupportingDocumentCreateRequest,
                                db: Session = Depends(get_db),
                                user: LogsbeeUserContext = Depends(get_current_user)):
@@ -284,7 +391,12 @@ class BlankCaseDocumentRequest(TemplateRequest):
         return value.strip()
 
 
-@router.post("/cases/{case_id}/blank-documents", response_model=CaseDocumentCreated, status_code=201)
+@router.post(
+    "/cases/{case_id}/blank-documents",
+    response_model=CaseDocumentCreated,
+    status_code=201,
+    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+)
 def create_blank_case_document(case_id: uuid.UUID, data: BlankCaseDocumentRequest,
                                db: Session = Depends(get_db),
                                user: LogsbeeUserContext = Depends(get_current_user)):

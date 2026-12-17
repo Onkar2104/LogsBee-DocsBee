@@ -1,3 +1,6 @@
+from app.api.openapi_responses import api_responses
+from app.schemas import response_contracts as contracts
+
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -61,7 +64,10 @@ def _serialize(row: UserSettings):
     }
 
 
-@router.get("/")
+@router.get(
+    "/",
+    responses=api_responses(401, 403, 422, 500, 502, 503, success=contracts.Preferences),
+)
 def get_preferences(
     db: Session = Depends(get_db),
     user: LogsbeeUserContext = Depends(get_current_user),
@@ -70,7 +76,10 @@ def get_preferences(
     return _serialize(row)
 
 
-@router.put("/")
+@router.put(
+    "/",
+    responses=api_responses(401, 403, 422, 500, 502, 503, success=contracts.Preferences),
+)
 def update_preferences(
     payload: PreferencesUpdate,
     db: Session = Depends(get_db),

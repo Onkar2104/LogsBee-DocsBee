@@ -1,3 +1,6 @@
+from app.api.openapi_responses import api_responses
+from app.schemas import response_contracts as contracts
+
 import logging
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
@@ -18,7 +21,14 @@ ALLOWED_AUDIO_TYPES = {
 }
 
 
-@router.post("/", status_code=status.HTTP_200_OK)
+@router.post(
+    "/",
+    status_code=status.HTTP_200_OK,
+    responses=api_responses(
+        400, 401, 403, 413, 415, 422, 500, 502, 503,
+        success=contracts.Transcription,
+    ),
+)
 def transcribe_audio(
     file: UploadFile = File(...),
     language: str | None = Query(default=None, min_length=2, max_length=10),
