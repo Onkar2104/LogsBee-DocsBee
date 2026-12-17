@@ -1,3 +1,4 @@
+from app.core.api_errors import CodedHTTPException, ErrorCode
 from datetime import datetime, timezone
 from fastapi import HTTPException
 
@@ -67,7 +68,7 @@ class CaseService:
         case, client = cls.get_visible(db, user, case_id, "cases.update", lock=True)
         cls.require_active(client)
         if case.is_archived:
-            raise HTTPException(409, "Restore the case before editing.")
+            raise CodedHTTPException(409, "Restore the case before editing.", code=ErrorCode.CASE_ALREADY_ARCHIVED)
         changes = data.model_dump(exclude_unset=True)
         try:
             validate_dates(changes.get("filing_date", case.filing_date),

@@ -1,3 +1,4 @@
+from app.core.api_errors import CodedHTTPException, ErrorCode
 from app.api.openapi_responses import api_responses
 from app.schemas import response_contracts as contracts
 from fastapi import Response as OpenAPIResponse
@@ -206,7 +207,7 @@ def _backup_pending_files(db, user, manual):
 
     connection = GoogleDriveService.connection(db, user.id)
     if connection is None:
-        raise HTTPException(status_code=409, detail="Connect Google Drive before backing up pending files.")
+        raise CodedHTTPException(status_code=409, detail="Connect Google Drive before backing up pending files.", code=ErrorCode.DRIVE_NOT_CONNECTED)
 
     pending_documents = db.query(Document).filter(
         Document.owner_user_id == user_uuid,

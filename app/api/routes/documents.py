@@ -1,3 +1,4 @@
+from app.core.api_errors import CodedHTTPException, ErrorCode
 from app.api.openapi_responses import api_responses
 from app.schemas import response_contracts as contracts
 from fastapi import Response as OpenAPIResponse
@@ -249,7 +250,7 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
     _require_format_edit_access(db, document, user)
     DocumentService._with_content(db, document)
     if source_identity != (document.content, document.title, document.formatting_mode, document.jurisdiction, document.legal_category, document.document_type, document.document_language, document.active_format_version_id):
-        raise HTTPException(409, "Document changed during AI processing. Please try again.")
+        raise CodedHTTPException(409, "Document changed during AI processing. Please try again.", code=ErrorCode.DOCUMENT_EDIT_CONFLICT)
     if template_improvement:
         _, before = sanitize_editor_html(original_source)
         _, after = sanitize_editor_html(html)
@@ -337,7 +338,7 @@ def replace_document_version(document_id: uuid.UUID, version_id: uuid.UUID, payl
     if version is None:
         raise HTTPException(status_code=404, detail="Formatted version not found.")
     if version.content_expired_at is not None:
-        raise HTTPException(410, "Formatted version content has expired.")
+        raise CodedHTTPException(410, "Formatted version content has expired.", code=ErrorCode.DOCUMENT_CONTENT_EXPIRED)
     if (version.legal_metadata or {}).get("source") == "pre_template_refresh":
         raise HTTPException(409, "Preserved content is read-only. Save a new version instead.")
     try:
@@ -384,7 +385,7 @@ def backup_document_version(document_id: uuid.UUID, version_id: uuid.UUID, db: S
     if version is None:
         raise HTTPException(status_code=404, detail="Formatted version not found.")
     if version.content_expired_at is not None:
-        raise HTTPException(410, "Formatted version content has expired.")
+        raise CodedHTTPException(410, "Formatted version content has expired.", code=ErrorCode.DOCUMENT_CONTENT_EXPIRED)
     content_html = version.content_html
     if version.fallback_created_at is None and version.canonical_drive_file_id and version.canonical_content_sha256:
         from app.services.drive_content_storage import DriveContentStorage
@@ -451,7 +452,7 @@ def get_document_version(document_id: uuid.UUID, version_id: uuid.UUID, db: Sess
     if version is None:
         raise HTTPException(status_code=404, detail="Formatted version not found.")
     if version.content_expired_at is not None:
-        raise HTTPException(410, "Formatted version content has expired.")
+        raise CodedHTTPException(410, "Formatted version content has expired.", code=ErrorCode.DOCUMENT_CONTENT_EXPIRED)
     content_json, content_html = version.content_json, version.content_html
     if version.fallback_created_at is None and version.canonical_drive_file_id and version.canonical_content_sha256:
         from app.services.drive_content_storage import DriveContentStorage
@@ -494,7 +495,7 @@ def set_active_document_version(document_id: uuid.UUID, version_id: uuid.UUID, d
     if version is None:
         raise HTTPException(status_code=404, detail="Formatted version not found.")
     if version.content_expired_at is not None:
-        raise HTTPException(410, "Formatted version content has expired.")
+        raise CodedHTTPException(410, "Formatted version content has expired.", code=ErrorCode.DOCUMENT_CONTENT_EXPIRED)
     document.active_format_version_id = version.id
     document.updated_by = uuid.UUID(user.id)
     document.updated_at = datetime.now(timezone.utc)

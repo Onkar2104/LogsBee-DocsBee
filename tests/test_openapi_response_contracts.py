@@ -60,6 +60,7 @@ def test_errors_include_business_rule_and_validation_outcomes(spec):
     assert {"401", "403", "409", "422", "500", "502", "503"} <= errors.keys()
     validation = properties(spec, "/api/payments/transactions", "post", 422)
     assert {v["type"] for v in validation["detail"]["anyOf"]} == {"string", "array"}
+    assert {"success", "code", "message", "detail", "errors", "request_id"} <= validation.keys()
     assert "text/plain" in errors["500"]["content"]
     assert "application/json" in errors["500"]["content"]
 
@@ -91,6 +92,7 @@ def test_case_versions_recordings_and_readiness(spec):
     assert len(recording["recording"]["anyOf"]) == 2
     ready_error = properties(spec, "/api/health/ready", "get", 503)
     assert "$ref" in ready_error["detail"]
+    assert {"success", "code", "request_id"} <= ready_error.keys()
 
 
 def test_documentation_does_not_enable_runtime_response_filtering():

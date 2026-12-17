@@ -115,3 +115,15 @@ python -m pytest -q tests/test_openapi_response_contracts.py
 ```
 
 For runtime compatibility, run the entire existing test suite in the normal development environment as well.
+
+## Standardized API errors
+
+Successful response bodies, no-content responses, file downloads and redirects keep their existing formats. HTTP errors have a common envelope: `success: false`, `code`, `message`, `data: null`, legacy `detail`, `errors` (safe field issues), and a UUID `request_id`. The HTTP status remains authoritative. The legacy `detail` remains a string, validation array or supported structured object; internal 5xx and unsafe diagnostics are deliberately replaced with generic messages. Validation entries no longer echo submitted values or context, and custom validator text is normalized to safe messages. SlowAPI rate-limit errors retain the legacy `error` field where applicable.
+
+All application HTTP responses include `X-Request-ID` (a validated UUID from the caller or a generated UUID); CORS exposes it. Use the error code for program logic and the safe message for UI feedback. Error logs include the request ID and status or exception class, without raw body, query, authorization or provider details. Proxies and disconnected networks may return non-JSON errors or no request ID. A timed-out write does not prove that the operation failed; verify its outcome before retrying.
+
+Feature-specific codes are set explicitly at selected business-error call sites; other failures use status-based codes. No database migration or configuration changes are required. Run:
+```powershell
+python -m pytest -q tests/test_standardized_api_errors.py tests/test_openapi_response_contracts.py
+```
+and the complete regression suite before deployment.

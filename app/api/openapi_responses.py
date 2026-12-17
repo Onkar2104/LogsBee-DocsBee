@@ -1,25 +1,6 @@
-"""Response documentation only. No exception handlers or serialization changes."""
+"""OpenAPI metadata aligned with standardized runtime error handlers."""
 from http import HTTPStatus
-from typing import Any
-
-from pydantic import BaseModel
-
-
-class ErrorResponse(BaseModel):
-    detail: str
-
-
-class ValidationIssue(BaseModel):
-    loc: list[str | int]
-    msg: str
-    type: str
-    input: Any = None
-    ctx: dict[str, Any] | None = None
-
-
-class ValidationErrorResponse(BaseModel):
-    detail: str | list[ValidationIssue]
-
+from app.core.api_errors import documented_error, error_example
 
 ERRORS = {
     400: "The request cannot be processed.",
@@ -45,21 +26,13 @@ def api_responses(*codes: int, success=None, success_status: int = 200,
     """Attach models to OpenAPI without enabling response_model filtering."""
     responses = {}
     for code in sorted(set(codes)):
-        responses[code] = {
-            "model": ValidationErrorResponse if code == 422 else ErrorResponse,
-            "description": ERRORS.get(code, HTTPStatus(code).phrase),
-        }
-    # Illustrative messages; operation-specific details remain unchanged.
-    for code, entry in responses.items():
-        entry["content"] = {
-            "application/json": {"example": {"detail": ERRORS.get(code, HTTPStatus(code).phrase)}}
-        }
+        responses[code] = documented_error(code, ERRORS.get(code, HTTPStatus(code).phrase))
     if 422 in responses:
         responses[422]["content"]["application/json"] = {"examples": {
-            "business_rule": {"value": {"detail": "The supplied value is not permitted."}},
-            "invalid_field": {"value": {"detail": [
+            "business_rule": {"value": error_example(422, "The supplied value is not permitted.")},
+            "invalid_field": {"value": error_example(422, [
                 {"loc": ["body", "field"], "msg": "Field required", "type": "missing"}
-            ]}},
+            ])},
         }}
     if 500 in responses:
         responses[500]["content"]["text/plain"] = {
@@ -81,4 +54,6 @@ def api_responses(*codes: int, success=None, success_status: int = 200,
             "headers": {"Location": {"schema": {"type": "string", "format": "uri"}}},
         }
     responses.update(extra or {})
+    for entry in responses.values():
+        entry.setdefault("headers", {}).setdefault("X-Request-ID", {"schema": {"type": "string", "format": "uuid"}})
     return responses

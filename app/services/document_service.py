@@ -1,3 +1,4 @@
+from app.core.api_errors import CodedHTTPException, ErrorCode
 import uuid
 from datetime import datetime, timezone
 
@@ -340,7 +341,7 @@ class DocumentService:
     @classmethod
     def _with_content(cls, db: Session, document: Document) -> Document:
         if document.content_expired_at is not None:
-            raise HTTPException(410, "Document content expired after 15 days without backup.")
+            raise CodedHTTPException(410, "Document content expired after 15 days without backup.", code=ErrorCode.DOCUMENT_CONTENT_EXPIRED)
         # Database content is canonical. Fetch from Drive only for legacy records
         # created before database fallback storage was introduced.
         if document.canonical_drive_file_id and document.canonical_content_sha256 and document.fallback_created_at is None:
@@ -381,7 +382,7 @@ class DocumentService:
         if not cls._can_manage(document, user):
             raise HTTPException(status_code=403, detail="Only the owner or Account Admin can back up this document.")
         if document.content_expired_at is not None:
-            raise HTTPException(410, "Document content has expired.")
+            raise CodedHTTPException(410, "Document content has expired.", code=ErrorCode.DOCUMENT_CONTENT_EXPIRED)
         if document.backup_status != "backed_up":
             # Hydrate legacy Drive-only records before attempting an update.
             original_content = cls._with_content(db, document).content
@@ -403,7 +404,7 @@ class DocumentService:
                     detail=f"Google Drive backup failed: {exc.detail} Your document remains safely stored in DocsBee.",
                 ) from exc
             if not remote:
-                raise HTTPException(status_code=409, detail="Connect Google Drive to back up this document.")
+                raise CodedHTTPException(status_code=409, detail="Connect Google Drive to back up this document.", code=ErrorCode.DRIVE_NOT_CONNECTED)
             document.drive_file_id = remote["id"]
             document.drive_web_view_link = remote.get("webViewLink") or document.drive_web_view_link
             document.content = original_content
@@ -454,7 +455,7 @@ class DocumentService:
             if share is None or share.edit_request_status != "approved":
                 raise HTTPException(status_code=403, detail="Edit access has not been approved.")
         if document.content_expired_at is not None:
-            raise HTTPException(410, "Document content has expired.")
+            raise CodedHTTPException(410, "Document content has expired.", code=ErrorCode.DOCUMENT_CONTENT_EXPIRED)
         changes = data.model_dump(exclude_unset=True)
         metadata_fields = {"formatting_mode", "jurisdiction", "legal_category", "document_type"}
         if document.source_type == "template" and any(key in changes and changes[key] != getattr(document, key) for key in metadata_fields):

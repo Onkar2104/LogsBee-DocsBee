@@ -6,6 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from app.core.api_errors import RequestIdMiddleware, install_api_errors
 from app.api.openapi_responses import api_responses
 from app.schemas.response_contracts import RootResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -95,6 +96,7 @@ async def application_lifespan(_application: FastAPI):
 app = FastAPI(
     title=settings.app_name, debug=settings.debug, version="0.1.0", lifespan=application_lifespan
 )
+install_api_errors(app)
 app.add_middleware(PerformanceMiddleware)
 app.add_middleware(
     CORSMiddleware,
@@ -102,8 +104,9 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Server-Timing"],
+    expose_headers=["Server-Timing", "X-Request-ID"],
 )
+app.add_middleware(RequestIdMiddleware)
 
 app.include_router(internal_jobs_router, prefix=settings.api_v1_prefix)
 app.include_router(employee_workload_router, prefix=settings.api_v1_prefix)
