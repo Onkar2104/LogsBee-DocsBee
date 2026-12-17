@@ -1,3 +1,6 @@
+from app.api.openapi_responses import api_responses
+from app.schemas import response_contracts as contracts
+
 from fastapi import APIRouter
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -7,12 +10,25 @@ from app.db.session import engine
 router = APIRouter(tags=["Health"])
 
 
-@router.get("/health", summary="Application liveness")
+@router.get(
+    "/health",
+    summary="Application liveness",
+    response_model=contracts.HealthStatus,
+    responses=api_responses(500),
+)
 def health_check() -> dict[str, str]:
     return {"status": "ok", "service": "voicedocs-api"}
 
 
-@router.get("/health/ready", summary="Application readiness")
+@router.get(
+    "/health/ready",
+    summary="Application readiness",
+    response_model=contracts.ReadyStatus,
+    responses=api_responses(
+        500, 503,
+        extra={503: {'model': contracts.NotReadyError, 'description': 'Database unavailable'}},
+    ),
+)
 def readiness_check() -> dict[str, str]:
     try:
         with engine.connect() as connection:

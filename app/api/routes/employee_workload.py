@@ -1,3 +1,6 @@
+from app.api.openapi_responses import api_responses
+from app.schemas import response_contracts as contracts
+
 import uuid
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -44,7 +47,10 @@ def counts(db, account, employee_id):
         "documents": db.query(Document).filter_by(account_id=account, owner_user_id=employee_id, is_deleted=False).count(),
     }
 
-@router.get("/{employee_id}/workload")
+@router.get(
+    "/{employee_id}/workload",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.Workload),
+)
 def workload(employee_id: uuid.UUID, db: Session = Depends(get_db), user=Depends(get_current_user), token: str = Depends(get_access_token)):
     account, _ = scope(user)
     employee(token, account, employee_id)
@@ -53,7 +59,13 @@ def workload(employee_id: uuid.UUID, db: Session = Depends(get_db), user=Depends
 class Transfer(BaseModel):
     target_user_id: uuid.UUID
 
-@router.post("/{employee_id}/reassign")
+@router.post(
+    "/{employee_id}/reassign",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.TransferResult,
+    ),
+)
 def reassign(employee_id: uuid.UUID, data: Transfer, db: Session = Depends(get_db), user=Depends(get_current_user), token: str = Depends(get_access_token)):
     account, actor = scope(user)
     target = data.target_user_id
@@ -102,13 +114,25 @@ def verify_settings_target(user, token, employee_id):
     if target.get("is_deleted") is not False:
         raise HTTPException(409, "Restore the employee before managing preferences.")
 
-@router.get("/{employee_id}/preferences")
+@router.get(
+    "/{employee_id}/preferences",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.EmployeePreferences,
+    ),
+)
 def employee_preferences(employee_id: uuid.UUID, db: Session = Depends(get_db),
                          user=Depends(get_current_user), token: str = Depends(get_access_token)):
     verify_settings_target(user, token, employee_id)
     return preference_values(_get_or_create(db, employee_id))
 
-@router.patch("/{employee_id}/preferences")
+@router.patch(
+    "/{employee_id}/preferences",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.EmployeePreferences,
+    ),
+)
 def update_employee_preferences(employee_id: uuid.UUID, payload: EmployeePreferencesUpdate,
                                 db: Session = Depends(get_db), user=Depends(get_current_user),
                                 token: str = Depends(get_access_token)):
@@ -129,7 +153,13 @@ def update_employee_preferences(employee_id: uuid.UUID, payload: EmployeePrefere
     return preference_values(row)
 
 
-@router.get("/activity")
+@router.get(
+    "/activity",
+    responses=api_responses(
+        401, 403, 404, 422, 500, 502, 503,
+        success=contracts.Page[contracts.EmployeeActivity],
+    ),
+)
 def activity(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
              db: Session = Depends(get_db), user=Depends(get_current_user)):
     account, _ = scope(user)
@@ -142,7 +172,10 @@ def activity(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100
                            "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size<total, "has_previous": page>1}}
 
 
-@router.get("/{employee_id}/deletion-readiness")
+@router.get(
+    "/{employee_id}/deletion-readiness",
+    responses=api_responses(401, 403, 404, 422, 500, 502, 503, success=contracts.DeletionReadiness),
+)
 def deletion_readiness(employee_id: uuid.UUID, db: Session = Depends(get_db),
                        user=Depends(get_current_user), token: str = Depends(get_access_token)):
     """Advisory preflight only; never authorizes a deletion transaction."""
@@ -162,7 +195,13 @@ def deletion_readiness(employee_id: uuid.UUID, db: Session = Depends(get_db),
             "deletion_enabled": False, "blockers": blockers + ["atomic_deletion_guard_pending"]}
 
 
-@router.post("/{employee_id}/prepare-deletion")
+@router.post(
+    "/{employee_id}/prepare-deletion",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.PrepareDeletion,
+    ),
+)
 def prepare_deletion(employee_id: uuid.UUID, db: Session = Depends(get_db),
                      user=Depends(get_current_user), token: str = Depends(get_access_token)):
     """Persist a fail-closed assignment block; does not delete identity."""
@@ -194,7 +233,13 @@ def prepare_deletion(employee_id: uuid.UUID, db: Session = Depends(get_db),
             "deletion_enabled": False}
 
 
-@router.get("/{employee_id}/deletion-authorization")
+@router.get(
+    "/{employee_id}/deletion-authorization",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.DeletionAuthorization,
+    ),
+)
 def deletion_authorization(employee_id: uuid.UUID, db: Session = Depends(get_db),
                            user=Depends(get_current_user), token: str = Depends(get_access_token)):
     """Read-only authorization evidence. Never releases the durable guard."""
@@ -218,7 +263,13 @@ def deletion_authorization(employee_id: uuid.UUID, db: Session = Depends(get_db)
             "assigned_clients": 0, "assigned_cases": 0}
 
 
-@router.post("/{employee_id}/recover-assignments")
+@router.post(
+    "/{employee_id}/recover-assignments",
+    responses=api_responses(
+        401, 403, 404, 409, 422, 500, 502, 503,
+        success=contracts.RecoverAssignments,
+    ),
+)
 def recover_assignments(employee_id: uuid.UUID, db: Session = Depends(get_db),
                         user=Depends(get_current_user), token: str = Depends(get_access_token)):
     """Release a freeze only after identity reactivation has committed."""

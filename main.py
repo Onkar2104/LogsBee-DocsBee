@@ -6,6 +6,8 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from app.api.openapi_responses import api_responses
+from app.schemas.response_contracts import RootResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.internal_jobs import router as internal_jobs_router
@@ -118,6 +120,6 @@ app.include_router(google_drive_router, prefix=settings.api_v1_prefix)
 app.include_router(preferences_router, prefix=settings.api_v1_prefix)
 
 
-@app.get("/", tags=["Root"])
+@app.get("/", tags=["Root"], response_model=RootResponse, responses=api_responses(500))
 def root() -> dict[str, str]:
     return {"message": "Welcome to DocsBee API", "docs": "/docs"}
