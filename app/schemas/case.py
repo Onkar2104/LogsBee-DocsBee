@@ -1,5 +1,6 @@
 from app.schemas.payment import InitialPaymentDetails
 import uuid
+from html.parser import HTMLParser
 from datetime import date, datetime
 from typing import Literal
 
@@ -75,13 +76,41 @@ class CaseTemplateSelection(BaseModel):
         return self
 
 
+class _DraftTextParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+class CaseDraftSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=255)
+    content: str = Field(min_length=1, max_length=2000000)
+
+    @field_validator("content")
+    @classmethod
+    def require_text(cls, value):
+        parser = _DraftTextParser()
+        parser.feed(value)
+        parser.close()
+        if not "".join(parser.parts).replace("\u200b", "").strip():
+            raise ValueError("Draft content is required.")
+        return value
+
+
 class CaseCreationRequest(CaseCreate):
     """Extended API contract; convert to CaseCreate before legacy ORM writes."""
     template: CaseTemplateSelection | None = None
+    draft: CaseDraftSelection | None = None
     initial_lawyer_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
     def check_template_options(self):
+        if self.template is not None and self.draft is not None:
+            raise ValueError("Select either a template or a draft, not both.")
         if self.template is not None and not self.legal_category:
             raise ValueError("Legal category is required for template-based creation.")
         if len(set(self.initial_lawyer_ids)) != len(self.initial_lawyer_ids):
@@ -90,7 +119,7 @@ class CaseCreationRequest(CaseCreate):
 
     def legacy_case_data(self) -> CaseCreate:
         return CaseCreate.model_validate(self.model_dump(
-            exclude={"template", "initial_lawyer_ids"}))
+            exclude={"template", "draft", "initial_lawyer_ids"}))
 
 
 class CaseUpdate(CaseFields):
