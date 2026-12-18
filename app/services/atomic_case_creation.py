@@ -1,8 +1,10 @@
 """Atomic database creation; external backup must run after commit."""
 from datetime import datetime, timezone
+from uuid import uuid4
 from fastapi import HTTPException
 
 from app.models.client import ClientCase, CaseAssignment
+from app.models.document import Document
 from app.schemas.case import CaseCreationResponse
 from app.services.client_service import ClientService
 from app.services.case_service import CaseService
@@ -71,6 +73,18 @@ class AtomicCaseCreation:
                     case.template_completion_status = "finalized"
                     case.finalized_at = datetime.now(timezone.utc)
                     case.finalized_by = actor_id
+            elif data.draft is not None:
+                ClientService.get_visible(db, user, client_id, "clients.view", lock=True)
+                document = Document(
+                    id=uuid4(), account_id=account_id, client_id=client.id,
+                    case_id=case.id, owner_user_id=actor_id, updated_by=actor_id,
+                    title=data.draft.title, content=data.draft.content,
+                    formatting_mode="general", source_type="blank_case",
+                    document_language="en", is_primary_case_document=False,
+                    backup_status="not_backed_up",
+                )
+                db.add(document)
+                db.flush()
             if data.payment_details is not None:
                 PaymentService.create_initial(db, user, client.id, case.id, data.payment_details)
             db.flush()
