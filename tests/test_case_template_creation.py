@@ -87,3 +87,63 @@ def test_case_without_document_remains_supported():
     data = request()
     assert data.template is None
     assert data.draft is None
+
+
+def test_draft_sanitizes_active_content_and_retains_text():
+    data = request(draft={"title": "Notes", "content": '<p onclick="alert(1)">Safe</p><script>unsafe()</script>',
+                          "document_language": "MR"})
+    assert data.draft.content == "<p>Safe</p>"
+    assert data.draft.document_language == "mr"
+
+
+@pytest.mark.parametrize("content", ["<script>only script</script>", "<style>body {color: red}</style>", "<p>\ufeff\u2060</p>"])
+def test_invisible_or_active_content_is_not_a_draft(content):
+    with pytest.raises(ValidationError):
+        request(draft={"title": "Notes", "content": content})
+
+
+def test_formatted_draft_requires_verification():
+    with pytest.raises(ValidationError, match="Verify formatted draft"):
+        request(draft={"title": "Notes", "content": "<p>Original</p>", "formatted_content": "<p>Formatted</p>"})
+    data = request(draft={"title": "Notes", "content": "<p>Original</p>",
+                          "formatted_content": "<p>Formatted</p>", "formatted_verified": True})
+    assert data.draft.formatted_content == "<p>Formatted</p>"
+
+
+def test_format_preview_does_not_persist_and_checks_access(monkeypatch):
+    from app.api.routes.cases import format_case_draft
+    from app.schemas.case import CaseDraftFormatRequest
+    from app.services.client_service import ClientService
+    from app.services.document_formatting_service import DocumentFormattingService
+
+    db, user, client_id = Mock(), Mock(), uuid4()
+    visible = Mock(return_value=SimpleNamespace(is_archived=False))
+    permission = Mock()
+    provider = Mock(return_value=({"blocks": []}, "<p>Formatted</p>"))
+    monkeypatch.setattr(ClientService, "get_visible", visible)
+    monkeypatch.setattr(ClientService, "require_permission", permission)
+    monkeypatch.setattr(DocumentFormattingService, "format_transcript", provider)
+    result = format_case_draft(client_id, CaseDraftFormatRequest(title="Draft", content="<p>Original</p>"), db, user)
+    assert result == {"content_html": "<p>Formatted</p>"}
+    assert [call.args[3] for call in visible.call_args_list] == ["cases.create", "clients.view"]
+    permission.assert_called_once_with(user, "cases.view")
+    provider.assert_called_once()
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+    db.flush.assert_not_called()
+
+
+def test_format_preview_denied_before_provider(monkeypatch):
+    from fastapi import HTTPException
+    from app.api.routes.cases import format_case_draft
+    from app.schemas.case import CaseDraftFormatRequest
+    from app.services.client_service import ClientService
+    from app.services.document_formatting_service import DocumentFormattingService
+
+    monkeypatch.setattr(ClientService, "get_visible", Mock(side_effect=HTTPException(403, "Denied")))
+    provider = Mock()
+    monkeypatch.setattr(DocumentFormattingService, "format_transcript", provider)
+    with pytest.raises(HTTPException) as exc:
+        format_case_draft(uuid4(), CaseDraftFormatRequest(title="Draft", content="<p>Original</p>"), Mock(), Mock())
+    assert exc.value.status_code == 403
+    provider.assert_not_called()

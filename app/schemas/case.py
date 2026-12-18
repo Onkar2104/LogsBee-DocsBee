@@ -1,6 +1,6 @@
 from app.schemas.payment import InitialPaymentDetails
 import uuid
-from html.parser import HTMLParser
+from fastapi import HTTPException
 from datetime import date, datetime
 from typing import Literal
 
@@ -76,29 +76,50 @@ class CaseTemplateSelection(BaseModel):
         return self
 
 
-class _DraftTextParser(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.parts = []
-
-    def handle_data(self, data):
-        self.parts.append(data)
-
-
 class CaseDraftSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     title: str = Field(min_length=1, max_length=255)
-    content: str = Field(min_length=1, max_length=2000000)
+    content: str = Field(min_length=1, max_length=300000)
+    document_language: str = Field(default="en", min_length=2, max_length=35)
+    formatted_content: str | None = Field(default=None, max_length=300000)
+    formatted_verified: bool = False
 
-    @field_validator("content")
+    @field_validator("document_language")
     @classmethod
-    def require_text(cls, value):
-        parser = _DraftTextParser()
-        parser.feed(value)
-        parser.close()
-        if not "".join(parser.parts).replace("\u200b", "").strip():
+    def language(cls, value):
+        return normalize_language(value)
+
+    @field_validator("content", "formatted_content")
+    @classmethod
+    def require_safe_text(cls, value):
+        if value is None:
+            return None
+        from app.services.document_formatting_service import sanitize_editor_html
+        try:
+            html, plain = sanitize_editor_html(value)
+        except HTTPException as exc:
+            raise ValueError("Draft content is empty or invalid.") from exc
+        if not plain.translate({0x200B: None, 0xFEFF: None, 0x2060: None}).strip():
             raise ValueError("Draft content is required.")
-        return value
+        return html
+
+    @model_validator(mode="after")
+    def require_verification(self):
+        if self.formatted_content is not None and not self.formatted_verified:
+            raise ValueError("Verify formatted draft content before creating the case.")
+        if self.formatted_verified and self.formatted_content is None:
+            raise ValueError("No formatted draft content was provided.")
+        return self
+
+
+class CaseDraftFormatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=255)
+    content: str = Field(min_length=1, max_length=300000)
+
+
+class CaseDraftFormatResponse(BaseModel):
+    content_html: str
 
 
 class CaseCreationRequest(CaseCreate):
@@ -166,6 +187,8 @@ class CaseResponse(BaseModel):
 
 class CaseCreationResponse(CaseResponse):
     primary_document_id: uuid.UUID | None = None
+    draft_document_id: uuid.UUID | None = None
+    draft_version_id: uuid.UUID | None = None
 
 
 class CaseListResponse(BaseModel):
