@@ -57,3 +57,33 @@ def test_backup_failure_preserves_committed_transaction(monkeypatch):
     backup_committed_case_document(db, user, uuid4())
     db.rollback.assert_called_once()
     db.commit.assert_not_called()
+
+
+def test_case_draft_request():
+    data = request(draft={"title": " Draft ", "content": "<p>Legal draft</p>"})
+    assert data.draft.title == "Draft"
+    assert data.draft.content == "<p>Legal draft</p>"
+    assert "draft" not in data.legacy_case_data().model_dump()
+
+
+@pytest.mark.parametrize("content", ["", "   ", "<p></p>", "<p><br></p>", "<p>&nbsp;</p>", "<p>\u200b</p>"])
+def test_empty_case_draft_rejected(content):
+    with pytest.raises(ValidationError):
+        request(draft={"title": "Draft", "content": content})
+
+
+def test_case_draft_requires_title():
+    with pytest.raises(ValidationError):
+        request(draft={"title": " ", "content": "<p>Text</p>"})
+
+
+def test_template_and_draft_mutually_exclusive():
+    with pytest.raises(ValidationError, match="Select either a template or a draft"):
+        request(legal_category="family-matrimonial-law", template={},
+                draft={"title": "Draft", "content": "<p>Text</p>"})
+
+
+def test_case_without_document_remains_supported():
+    data = request()
+    assert data.template is None
+    assert data.draft is None
