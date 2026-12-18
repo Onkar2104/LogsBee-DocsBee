@@ -1,4 +1,5 @@
 from app.core.performance import measure
+from app.core.api_errors import request_id_context
 from uuid import UUID
 import httpx
 from threading import Lock
@@ -7,6 +8,13 @@ from fastapi import HTTPException, status
 
 from app.core.config import settings
 from app.schemas.logsbee import LogsbeeUserContext
+
+
+def _identity_headers(token: str) -> dict[str, str]:
+    headers = {"Authorization": "Bearer " + token}
+    if request_id := request_id_context.get():
+        headers["X-Request-ID"] = request_id
+    return headers
 
 
 class _RejectCookies(DefaultCookiePolicy):
@@ -53,7 +61,7 @@ class LogsbeeClient:
             response = self._get_client().get(
                 ("/api/users/authorization-context" if settings.logsbee_authorization_context_enabled
                  else "/api/users/me"),
-                headers={"Authorization": f"Bearer {access_token}"},
+                headers=_identity_headers(access_token),
             )
 
             if response.status_code in (401, 403):
@@ -94,7 +102,7 @@ class LogsbeeClient:
         try:
             response = self._get_client().get(
                 f"/api/users/membership/{user_id}",
-                headers={"Authorization": f"Bearer {access_token}"},
+                headers=_identity_headers(access_token),
             )
             if response.status_code in (401, 403):
                 raise HTTPException(status_code=403, detail="Unable to verify target user access.")
@@ -114,7 +122,7 @@ class LogsbeeClient:
         try:
             response = self._get_client().get(
                 f"/api/users/membership/{user_id}",
-                headers={"Authorization": f"Bearer {access_token}"},
+                headers=_identity_headers(access_token),
             )
             if response.status_code in (401, 403):
                 raise HTTPException(status_code=403, detail="Unable to verify target user's account membership.")
@@ -136,7 +144,7 @@ class LogsbeeClient:
             response = self._get_client().get(
                 "/api/internal/voicedocs/reminder-admins",
                 params={"account_id": str(account_id)} if account_id else {},
-                headers={"Authorization": "Bearer " + secret},
+                headers=_identity_headers(secret),
             )
             response.raise_for_status()
             rows = response.json()["items"]

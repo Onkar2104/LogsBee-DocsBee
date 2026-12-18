@@ -1,4 +1,5 @@
 """Prepare reusable template fields in a dedicated request, never a case write."""
+from app.core.api_errors import CodedHTTPException, ErrorCode
 import hashlib
 import time
 from contextlib import contextmanager
@@ -136,7 +137,7 @@ class CaseTemplateAnalysis:
             language, original, formatted, variant = snapshot
             source = formatted if variant == "formatted" else original
             if not source:
-                raise HTTPException(409, "Template content is unavailable.")
+                raise CodedHTTPException(409, "Template content is unavailable.", code=ErrorCode.TEMPLATE_CONTENT_UNAVAILABLE)
             digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
             if cls._cached(version, digest):
                 db.rollback()

@@ -1,3 +1,4 @@
+from app.core.api_errors import CodedHTTPException, ErrorCode
 import json
 import secrets
 import uuid
@@ -372,7 +373,7 @@ class GoogleDriveService:
     def upload_document(db: Session, owner_user_id: str, document_id: str, title: str, content: str) -> dict:
         connection = GoogleDriveService.connection(db, owner_user_id)
         if not connection:
-            raise HTTPException(status_code=409, detail="Connect Google Drive before creating or saving a document.")
+            raise CodedHTTPException(status_code=409, detail="Connect Google Drive before creating or saving a document.", code=ErrorCode.DRIVE_NOT_CONNECTED)
         token = GoogleDriveService._access_token(db, connection)
         folder_id = GoogleDriveService._documents_folder(db, connection, token)
         safe_title = (title or "Untitled document").replace("/", "_").replace(chr(92), "_").strip()[:220]
@@ -418,7 +419,7 @@ class GoogleDriveService:
     def update_drive_document(db: Session, owner_user_id: str, drive_file_id: str, title: str, content: str) -> dict:
         connection = GoogleDriveService.connection(db, owner_user_id)
         if not connection:
-            raise HTTPException(status_code=409, detail="Reconnect the document owner's Google Drive to save changes.")
+            raise CodedHTTPException(status_code=409, detail="Reconnect the document owner's Google Drive to save changes.", code=ErrorCode.DRIVE_NOT_CONNECTED)
         token = GoogleDriveService._access_token(db, connection)
         safe_title = (title or "Untitled document").replace("/", "_").replace(chr(92), "_").strip()[:220]
         boundary = "voicedocs_" + secrets.token_hex(16)
@@ -445,7 +446,7 @@ class GoogleDriveService:
     def download_document(db: Session, owner_user_id: str, drive_file_id: str) -> str:
         connection = GoogleDriveService.connection(db, owner_user_id)
         if not connection:
-            raise HTTPException(status_code=409, detail="Reconnect the document owner's Google Drive to access this document.")
+            raise CodedHTTPException(status_code=409, detail="Reconnect the document owner's Google Drive to access this document.", code=ErrorCode.DRIVE_NOT_CONNECTED)
         token = GoogleDriveService._access_token(db, connection)
         metadata = GoogleDriveService._drive_request(
             "GET", f"{DRIVE_API}/files/{drive_file_id}", token,
@@ -505,7 +506,7 @@ class GoogleDriveService:
                 file_id = item.drive_file_id
                 connection = GoogleDriveService.connection(db, user_id)
                 if not connection:
-                    raise HTTPException(409, "Reconnect Google Drive to verify audio backup.")
+                    raise CodedHTTPException(409, "Reconnect Google Drive to verify audio backup.", code=ErrorCode.DRIVE_NOT_CONNECTED)
                 token = GoogleDriveService._access_token(db, connection)
                 remote = GoogleDriveService._drive_request(
                     "GET", f"{DRIVE_API}/files/{file_id}", token, params={"alt": "media"}
@@ -539,7 +540,7 @@ class GoogleDriveService:
             preserve_fallback=preserve_fallback,
         )
         if not saved:
-            raise HTTPException(status_code=409, detail="Connect Google Drive to back up this recording.")
+            raise CodedHTTPException(status_code=409, detail="Connect Google Drive to back up this recording.", code=ErrorCode.DRIVE_NOT_CONNECTED)
         return {"backup_status": "backed_up", "transcript_backup_status": saved.get("transcript_backup_status"), "message": "Recording backed up to Google Drive."}
 
     @staticmethod
