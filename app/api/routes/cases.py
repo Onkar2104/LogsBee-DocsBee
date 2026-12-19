@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.current_user import get_current_user, get_access_token
 from app.db.session import get_db
-from app.schemas.case import CaseCreationRequest, CaseCreationResponse, CaseUpdate, CaseResponse, CaseListResponse, CaseStatus
+from app.schemas.case import CaseDraftFormatRequest, CaseDraftFormatResponse, CaseCreationRequest, CaseCreationResponse, CaseUpdate, CaseResponse, CaseListResponse, CaseStatus
 from app.schemas.logsbee import LogsbeeUserContext
 from app.services.case_service import CaseService
 
@@ -43,9 +43,37 @@ def create_case(client_id: uuid.UUID, data: CaseCreationRequest, db: Session = D
                 access_token: str = Depends(get_access_token)):
     from app.services.atomic_case_creation import AtomicCaseCreation
     result = AtomicCaseCreation.create(db, user, client_id, data, access_token)
-    from app.services.case_document_backup import backup_committed_case_document
-    backup_committed_case_document(db, user, result.primary_document_id)
+    from app.services.case_document_backup import backup_committed_case_document, backup_committed_case_version
+    backup_committed_case_document(db, user, result.primary_document_id or result.draft_document_id)
+    backup_committed_case_version(db, user, result.draft_document_id, result.draft_version_id)
     return result
+
+
+@router.post(
+    "/clients/{client_id}/cases/draft-format",
+    response_model=CaseDraftFormatResponse,
+    responses=api_responses(400, 401, 403, 404, 409, 413, 422, 429, 500, 502, 503, 504),
+)
+def format_case_draft(client_id: uuid.UUID, data: CaseDraftFormatRequest,
+                      db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
+    """Explicit, stateless formatting of an authorized user's unsaved draft."""
+    from app.services.client_service import ClientService
+    from app.services.document_formatting_service import DocumentFormattingService, sanitize_editor_html
+    client = ClientService.get_visible(db, user, client_id, "cases.create")
+    ClientService.get_visible(db, user, client_id, "clients.view")
+    ClientService.require_permission(user, "cases.view")
+    CaseService.require_active(client)
+    safe_html, _ = sanitize_editor_html(data.content)
+    source, images = DocumentFormattingService.prepare_source_with_image_placeholders(safe_html)
+    structured, html = DocumentFormattingService.format_transcript(
+        source, drafting_mode=False, document_mode="format", document_title=data.title,
+    )
+    if structured.get("formatting_fallback"):
+        raise HTTPException(422, "AI could not produce a safe formatting result. Original draft retained.")
+    if images:
+        html = DocumentFormattingService.restore_embedded_images(html, images)
+    html, _ = sanitize_editor_html(html)
+    return {"content_html": html}
 
 
 @router.post(

@@ -1,5 +1,6 @@
 from app.schemas.payment import InitialPaymentDetails
 import uuid
+from fastapi import HTTPException
 from datetime import date, datetime
 from typing import Literal
 
@@ -75,13 +76,62 @@ class CaseTemplateSelection(BaseModel):
         return self
 
 
+class CaseDraftSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=255)
+    content: str = Field(min_length=1, max_length=300000)
+    document_language: str = Field(default="en", min_length=2, max_length=35)
+    formatted_content: str | None = Field(default=None, max_length=300000)
+    formatted_verified: bool = False
+
+    @field_validator("document_language")
+    @classmethod
+    def language(cls, value):
+        return normalize_language(value)
+
+    @field_validator("content", "formatted_content")
+    @classmethod
+    def require_safe_text(cls, value):
+        if value is None:
+            return None
+        from app.services.document_formatting_service import sanitize_editor_html
+        try:
+            html, plain = sanitize_editor_html(value)
+        except HTTPException as exc:
+            raise ValueError("Draft content is empty or invalid.") from exc
+        if not plain.translate({0x200B: None, 0xFEFF: None, 0x2060: None}).strip():
+            raise ValueError("Draft content is required.")
+        return html
+
+    @model_validator(mode="after")
+    def require_verification(self):
+        if self.formatted_content is not None and not self.formatted_verified:
+            raise ValueError("Verify formatted draft content before creating the case.")
+        if self.formatted_verified and self.formatted_content is None:
+            raise ValueError("No formatted draft content was provided.")
+        return self
+
+
+class CaseDraftFormatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=255)
+    content: str = Field(min_length=1, max_length=300000)
+
+
+class CaseDraftFormatResponse(BaseModel):
+    content_html: str
+
+
 class CaseCreationRequest(CaseCreate):
     """Extended API contract; convert to CaseCreate before legacy ORM writes."""
     template: CaseTemplateSelection | None = None
+    draft: CaseDraftSelection | None = None
     initial_lawyer_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
     def check_template_options(self):
+        if self.template is not None and self.draft is not None:
+            raise ValueError("Select either a template or a draft, not both.")
         if self.template is not None and not self.legal_category:
             raise ValueError("Legal category is required for template-based creation.")
         if len(set(self.initial_lawyer_ids)) != len(self.initial_lawyer_ids):
@@ -90,7 +140,7 @@ class CaseCreationRequest(CaseCreate):
 
     def legacy_case_data(self) -> CaseCreate:
         return CaseCreate.model_validate(self.model_dump(
-            exclude={"template", "initial_lawyer_ids"}))
+            exclude={"template", "draft", "initial_lawyer_ids"}))
 
 
 class CaseUpdate(CaseFields):
@@ -137,6 +187,8 @@ class CaseResponse(BaseModel):
 
 class CaseCreationResponse(CaseResponse):
     primary_document_id: uuid.UUID | None = None
+    draft_document_id: uuid.UUID | None = None
+    draft_version_id: uuid.UUID | None = None
 
 
 class CaseListResponse(BaseModel):

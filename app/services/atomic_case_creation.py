@@ -1,8 +1,12 @@
 """Atomic database creation; external backup must run after commit."""
 from datetime import datetime, timezone
+from uuid import uuid4
 from fastapi import HTTPException
 
 from app.models.client import ClientCase, CaseAssignment
+from app.models.document import Document
+from app.models.document_format_version import DocumentFormatVersion
+from app.services.document_formatting_service import sanitize_editor_html
 from app.schemas.case import CaseCreationResponse
 from app.services.client_service import ClientService
 from app.services.case_service import CaseService
@@ -33,6 +37,9 @@ class AtomicCaseCreation:
                         raise HTTPException(404, "Lawyer not found in your organization.")
                     if member.get("can_view_clients") is not True or member.get("can_view_cases") is not True:
                         raise HTTPException(422, "Lawyer requires clients.view and cases.view permissions.")
+            if data.draft is not None:
+                ClientService.get_visible(db, user, client_id, "clients.view", lock=True)
+                ClientService.require_permission(user, "cases.view")
             preview = None
             version = None
             if data.template is not None:
@@ -52,6 +59,8 @@ class AtomicCaseCreation:
                 case.primary_template_version_id = version.id
                 case.document_language = version.language_code
                 case.template_completion_status = "draft"
+            if data.draft is not None:
+                case.document_language = data.draft.document_language
             db.add(case)
             db.flush()
             if not admin:
@@ -61,6 +70,7 @@ class AtomicCaseCreation:
                                       user_id=target, assigned_by=actor_id))
             db.flush()
             document = None
+            draft_version = None
             if version is not None:
                 db.info["new_template_cases"] = {case}
                 details = {k: v for k, v in preview["values"].items()
@@ -71,11 +81,37 @@ class AtomicCaseCreation:
                     case.template_completion_status = "finalized"
                     case.finalized_at = datetime.now(timezone.utc)
                     case.finalized_by = actor_id
+            elif data.draft is not None:
+                document = Document(
+                    id=uuid4(), account_id=account_id, client_id=client.id,
+                    case_id=case.id, owner_user_id=actor_id, updated_by=actor_id,
+                    title=data.draft.title, content=data.draft.content,
+                    formatting_mode="general", source_type="blank_case",
+                    document_language=data.draft.document_language, is_primary_case_document=False,
+                    backup_status="not_backed_up",
+                )
+                db.add(document)
+                db.flush()
+                if data.draft.formatted_content is not None:
+                    html, plain = sanitize_editor_html(data.draft.formatted_content)
+                    draft_version = DocumentFormatVersion(
+                        document_id=document.id, version_number=1,
+                        content_html=html,
+                        content_json={"blocks": [{"type": "paragraph", "text": plain}]},
+                        legal_metadata={"formatting_mode": "general", "source": "manual_save"},
+                        created_by=actor_id,
+                    )
+                    db.add(draft_version)
+                    db.flush()
+                    document.active_format_version_id = draft_version.id
             if data.payment_details is not None:
                 PaymentService.create_initial(db, user, client.id, case.id, data.payment_details)
             db.flush()
             result = CaseCreationResponse.model_validate(case).model_copy(update={
-                "primary_document_id": document.id if document else None})
+                "primary_document_id": document.id if version is not None and document else None,
+                "draft_document_id": document.id if data.draft is not None and document else None,
+                "draft_version_id": draft_version.id if draft_version is not None else None,
+            })
             ClientService.commit(db)
             return result
         except Exception:
