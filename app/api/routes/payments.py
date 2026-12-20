@@ -874,3 +874,45 @@ def reminder_delivery_history(page: int=Query(1,ge=1),db: Session=Depends(get_db
     total=q.count()
     rows=q.order_by(ReminderDelivery.created_at.desc(),ReminderDelivery.id.desc()).offset((page-1)*10).limit(10).all()
     return {"items":[{"id":x.id,"client_id":x.client_id,"recipient":x.recipient,"channel":x.event_key.split(":",1)[0],"status":x.status,"created_at":x.created_at} for x in rows],"pagination":{"page":page,"has_next":page*10<total,"total_pages":(total+9)//10}}
+
+
+from app.models.payment import ExpenseCategory
+
+DEFAULT_EXPENSE_CATEGORIES = ("Court fees", "Travel", "Printing and photocopying", "Stamp duty", "Notary fees", "Courier", "Other")
+
+
+class ExpenseCategoryCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=100)
+
+
+def expense_category_names(db, account_id):
+    names = {name.casefold(): name for name in DEFAULT_EXPENSE_CATEGORIES}
+    for (name,) in db.query(ClientExpense.category).filter_by(account_id=account_id).distinct().all():
+        names.setdefault(name.strip().casefold(), name.strip())
+    for row in db.query(ExpenseCategory).filter_by(account_id=account_id).all():
+        names[row.normalized_name] = row.name
+    return sorted(names.values(), key=str.casefold)
+
+
+@router.get("/payments/expense-categories", response_model=list[str])
+def list_expense_categories(db: Session = Depends(get_db), user=Depends(get_current_user)):
+    account_id, _ = PaymentAccessService.require_admin(user, "payments.expenses.manage")
+    return expense_category_names(db, account_id)
+
+
+@router.post("/payments/expense-categories", response_model=str, status_code=201)
+def add_expense_category(data: ExpenseCategoryCreate, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    account_id, _ = PaymentAccessService.require_admin(user, "payments.expenses.manage")
+    name = " ".join(data.name.split())
+    if not name:
+        raise HTTPException(422, "Enter a category name.")
+    normalized = name.casefold()
+    if any(" ".join(value.split()).casefold() == normalized for value in expense_category_names(db, account_id)):
+        raise HTTPException(409, "This category already exists.")
+    stmt = pg_insert(ExpenseCategory).values(account_id=account_id, normalized_name=normalized, name=name).on_conflict_do_nothing()
+    if db.execute(stmt).rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "This category already exists.")
+    db.commit()
+    return name
