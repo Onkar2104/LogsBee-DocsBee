@@ -71,19 +71,36 @@ def case_summary(case_id: UUID, db: Session = Depends(get_db), user=Depends(get_
         success=contracts.Page[contracts.PaymentHistoryItem],
     ),
 )
-def history(client_id: UUID | None = None, page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100), db: Session = Depends(get_db), user=Depends(get_current_user)):
+def history(client_id: UUID | None = None, page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100), db: Session = Depends(get_db), user=Depends(get_current_user), case_id: UUID | None = None):
     account_id, _ = PaymentAccessService.require_admin(user, "payments.view")
     q = db.query(PaymentTransaction).filter_by(account_id=account_id)
     if client_id:
         q = q.filter_by(client_id=client_id)
+    case_amounts = None
+    if case_id is not None:
+        case, _ = CaseService.get_visible(db, user, case_id)
+        if client_id is not None and client_id != case.client_id:
+            raise HTTPException(404, "Case not found.")
+        allocations = db.query(PaymentAllocation.transaction_id.label("transaction_id"),
+                               func.sum(PaymentAllocation.amount).label("case_amount")).filter(
+            PaymentAllocation.account_id == account_id,
+            PaymentAllocation.client_id == case.client_id,
+            (PaymentAllocation.fee_agreement_id.in_(db.query(FeeAgreement.id).filter_by(account_id=account_id, client_id=case.client_id, case_id=case_id))) |
+            (PaymentAllocation.expense_id.in_(db.query(ClientExpense.id).filter_by(account_id=account_id, client_id=case.client_id, case_id=case_id)))
+        ).group_by(PaymentAllocation.transaction_id).subquery()
+        q = q.filter(PaymentTransaction.client_id == case.client_id).join(
+            allocations, allocations.c.transaction_id == PaymentTransaction.id)
+        case_amounts = allocations
     total = q.count()
     rows = q.order_by(PaymentTransaction.payment_date.desc(), PaymentTransaction.id.desc()).offset((page-1)*page_size).limit(page_size).all()
+    scoped = dict(db.query(case_amounts.c.transaction_id, case_amounts.c.case_amount).filter(
+        case_amounts.c.transaction_id.in_([x.id for x in rows])).all()) if case_amounts is not None else {}
     # Admin history already requires organization membership; expose only display names.
     names = dict((row.id, " ".join(filter(None, [row.first_name, row.last_name])))
                  for row in db.query(Client.id, Client.first_name, Client.last_name)
                  .filter(Client.account_id == account_id, Client.id.in_({x.client_id for x in rows})).all()) if rows else {}
     allocated = dict(db.query(PaymentAllocation.transaction_id,func.sum(PaymentAllocation.amount)).filter(PaymentAllocation.account_id==account_id,PaymentAllocation.transaction_id.in_([x.id for x in rows])).group_by(PaymentAllocation.transaction_id).all())
-    return {"items": [{"id": x.id, "client_id": x.client_id, "client_name": names.get(x.client_id), "amount": str(x.amount), "available_credit": str(Decimal("0") if x.reversed_at else x.amount-allocated.get(x.id,Decimal("0"))), "payment_date": x.payment_date, "payment_method": x.payment_method, "transaction_reference": x.transaction_reference, "reversed_at": x.reversed_at, "reversed_by": x.reversed_by, "reversal_reason": x.reversal_reason} for x in rows], "pagination": {"page": page, "page_size": page_size, "total_records": total, "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size<total, "has_previous": page>1}}
+    return {"items": [{"id": x.id, "client_id": x.client_id, "client_name": names.get(x.client_id), "amount": str(scoped[x.id] if case_id is not None else x.amount), "available_credit": str(Decimal("0") if case_id is not None or x.reversed_at else x.amount-allocated.get(x.id,Decimal("0"))), "payment_date": x.payment_date, "payment_method": x.payment_method, "transaction_reference": x.transaction_reference, "reversed_at": x.reversed_at, "reversed_by": x.reversed_by, "reversal_reason": x.reversal_reason} for x in rows], "pagination": {"page": page, "page_size": page_size, "total_records": total, "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size<total, "has_previous": page>1}}
 
 from app.schemas.payment_event import HearingCreate, HearingUpdate
 from app.services.payment_event_service import PaymentEventService
