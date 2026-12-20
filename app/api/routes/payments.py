@@ -282,8 +282,12 @@ def adjustment_history(fee_agreement_id: UUID, page: int = Query(1, ge=1), db: S
         success=contracts.ShortPage[contracts.PaymentTarget],
     ),
 )
-def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Query("fee", pattern="^(fee|expense)$"), page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
+def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Query("fee", pattern="^(fee|expense)$"), page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user), all_fees: bool = False):
     ClientService.get_visible(db, user, client_id)
+    if all_fees:
+        PaymentAccessService.require_admin(user, "payments.view")
+        if kind != "fee":
+            raise HTTPException(422, "All fees mode is only available for fee agreements.")
     model = FeeAgreement if kind == "fee" else ClientExpense
     q = PaymentAccessService.scope_query(db.query(model), model, user, "payments.view" if kind == "fee" else "payments.expenses.view").filter(model.client_id == client_id)
     if case_id is not None:
@@ -293,7 +297,9 @@ def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Qu
     total = q.count()
     active = db.query(PaymentTransaction.id).filter(PaymentTransaction.reversed_at.is_(None), PaymentTransaction.client_id == client_id)
     items = []
-    for row in q.order_by(model.created_at.desc(), model.id.desc()).offset((page-1)*10).limit(10).all():
+    ordered = q.order_by(model.created_at.desc(), model.id.desc())
+    rows = ordered.all() if all_fees else ordered.offset((page-1)*10).limit(10).all()
+    for row in rows:
         amount = row.agreed_amount if kind == "fee" else row.amount
         if kind == "fee":
             amount += db.query(func.coalesce(func.sum(PaymentAdjustment.amount),0)).filter_by(account_id=row.account_id,client_id=client_id,fee_agreement_id=row.id).scalar()
@@ -302,7 +308,7 @@ def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Qu
         target = PaymentAllocation.fee_agreement_id if kind == "fee" else PaymentAllocation.expense_id
         paid = db.query(func.coalesce(func.sum(PaymentAllocation.amount),0)).filter(PaymentAllocation.account_id == row.account_id, PaymentAllocation.client_id == client_id, target == row.id, PaymentAllocation.transaction_id.in_(active)).scalar()
         items.append({"id":row.id,"case_id":row.case_id,"title":row.title if kind == "fee" else row.category,"schedule":row.payment_schedule if kind == "fee" else None,"amount":str(amount),"paid":str(paid),"outstanding":str(amount-paid)})
-    return {"items":items,"pagination":{"page":page,"total_pages":(total+9)//10,"has_next":page*10<total}}
+    return {"items":items,"pagination":{"page":1 if all_fees else page,"total_pages":int(total > 0) if all_fees else (total+9)//10,"has_next":False if all_fees else page*10<total}}
 
 from datetime import date, datetime, timedelta, timezone
 from app.models.client import Client
