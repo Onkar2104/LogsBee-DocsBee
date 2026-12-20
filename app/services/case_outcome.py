@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import func, or_, exists
 
-from app.models.client import ClientCase, ClientAssignment, CaseAssignment
+from app.models.client import ClientCase, ClientAssignment, CaseAssignment, CaseOutcomeHistory
 from app.services.case_service import CaseService
 from app.services.client_service import ClientService
 
@@ -17,6 +17,12 @@ def update_outcome(db, user, case_id, data):
     _, actor, _ = ClientService.require_permission(user, "cases.update")
     changes = data.model_dump()
     if any(getattr(case, key) != value for key, value in changes.items()):
+        previous = {key: getattr(case, key) for key in changes}
+        if previous["outcome_date"] is not None:
+            previous["outcome_date"] = previous["outcome_date"].isoformat()
+        db.add(CaseOutcomeHistory(account_id=case.account_id, client_id=case.client_id,
+                                  case_id=case.id, actor_id=actor, previous=previous,
+                                  current=data.model_dump(mode="json")))
         for key, value in changes.items():
             setattr(case, key, value)
         case.outcome_updated_by = actor
