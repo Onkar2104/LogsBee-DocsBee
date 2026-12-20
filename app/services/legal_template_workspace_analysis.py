@@ -67,67 +67,31 @@ class WorkspaceAnalysis:
     def save_and_activate(cls, db, user, template_id, **draft):
         """Save reusable content and activate it without detecting fields."""
         try:
-            print("we are at 70")
-            # An omitted schema remains pending for the original AI workflow.
-            # Do not accept an explicit empty schema as completed analysis.
+            # Confirmation is a request-level flag, not a storage argument.
+            confirm_no_fields = draft.pop("confirm_no_fields", False)
+            if confirm_no_fields and draft.get("field_schema") is None:
+                raise HTTPException(422, "No-fields confirmation requires a field schema.")
             if draft.get("field_schema") is not None:
                 from app.schemas.legal_template_fields import TemplateFieldSchema
-                print("Try block")
                 try:
                     schema = TemplateFieldSchema.model_validate(draft["field_schema"])
                 except ValueError as exc:
-                    print("Exeception error, at 79", exc)
                     raise HTTPException(422, "Invalid template field schema.") from exc
-                if not schema.fields:
-                    print("We are at 82")
-                    raise HTTPException(422, "Omit the empty field schema to allow AI analysis.")
-            print("84: Before save_draft")
-            print("Draft keys:", list(draft.keys()))
-
-            # draft.pop("confirm_no_fields", None)
-
-            version = LegalTemplateWorkspace.save_draft(
-                db, user, template_id, **draft
-            )
-
-            print("85: save_draft completed")
-
+                if not schema.fields and not confirm_no_fields:
+                    raise HTTPException(422, "Explicit no-fields confirmation is required.")
+                if schema.fields and confirm_no_fields:
+                    raise HTTPException(422, "No-fields confirmation cannot include configured fields.")
+            version = LegalTemplateWorkspace.save_draft(db, user, template_id, **draft)
             version_id = version.id
-
-            print("86: Version ID:", version_id)
-            print("87: Before activation")
-
-            activated = LegalTemplateActivation.activate(
-                db, user, template_id, version_id
-            )
-
-            print("88: Activation completed")
-
-            result = {
-                "version_id": version_id,
-                "analysis_status": activated.analysis_status,
-                "activated": True,
-            }
-
-            print("90: Before commit")
+            activated = LegalTemplateActivation.activate(db, user, template_id, version_id)
+            result = {"version_id": version_id, "analysis_status": activated.analysis_status,
+                      "activated": True}
             db.commit()
-
-            print("91: Before enqueue")
             enqueue(db, LegalTemplateVersion, version_id)
-
-            print("93: Returning result")
             return result
-        except Exception as exc:
-            import traceback
-
-            print("db rollback at 96")
-            print("Exception type:", type(exc).__name__)
-            print("Exception message:", str(exc))
-            traceback.print_exc()
-
+        except Exception:
             db.rollback()
             raise
-        
 
     @classmethod
     def save_and_analyze(cls, db, user, template_id, **draft):
