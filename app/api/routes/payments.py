@@ -895,13 +895,24 @@ def expense_category_names(db, account_id):
     return sorted(names.values(), key=str.casefold)
 
 
-@router.get("/payments/expense-categories", response_model=list[str])
+@router.get(
+    "/payments/expense-categories",
+    responses=api_responses(401, 403, 422, 500, 502, 503, success=list[str]),
+)
 def list_expense_categories(db: Session = Depends(get_db), user=Depends(get_current_user)):
     account_id, _ = PaymentAccessService.require_admin(user, "payments.expenses.manage")
     return expense_category_names(db, account_id)
 
 
-@router.post("/payments/expense-categories", response_model=str, status_code=201)
+@router.post(
+    "/payments/expense-categories",
+    status_code=201,
+    responses=api_responses(
+        401, 403, 409, 422, 500, 502, 503,
+        success=str,
+        success_status=201,
+    ),
+)
 def add_expense_category(data: ExpenseCategoryCreate, db: Session = Depends(get_db), user=Depends(get_current_user)):
     account_id, _ = PaymentAccessService.require_admin(user, "payments.expenses.manage")
     name = " ".join(data.name.split())
