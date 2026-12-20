@@ -10,6 +10,7 @@ from app.schemas.legal_template import InputValue, TemplatePreviewRequest
 from app.services.legal_template_languages import normalize_language
 
 CaseStatus = Literal["pending", "active", "on_hold", "closed"]
+CaseOutcome = Literal["pending", "won", "lost", "partial", "settled", "withdrawn", "dismissed"]
 
 
 def validate_dates(filing, hearing):
@@ -155,6 +156,29 @@ class CaseUpdate(CaseFields):
     next_hearing_date: date | None = None
 
 
+class CaseOutcomeUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    outcome: CaseOutcome
+    outcome_date: date | None = None
+    outcome_remarks: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_outcome(self):
+        if (self.outcome == "pending") != (self.outcome_date is None):
+            raise ValueError("Decision date is required for non-pending outcomes only.")
+        if self.outcome_date and self.outcome_date > date.today():
+            raise ValueError("Decision date cannot be in the future.")
+        return self
+
+
+class CasePerformanceResponse(BaseModel):
+    total: int
+    won: int
+    lost: int
+    other: int
+    success_rate: float
+
+
 class CaseResponse(BaseModel):
     legal_category: str | None = None
     model_config = ConfigDict(from_attributes=True)
@@ -167,6 +191,11 @@ class CaseResponse(BaseModel):
     court_name: str | None
     description: str | None
     status: CaseStatus
+    outcome: CaseOutcome = "pending"
+    outcome_date: date | None = None
+    outcome_remarks: str | None = None
+    outcome_updated_by: uuid.UUID | None = None
+    outcome_updated_at: datetime | None = None
     filing_date: date | None
     next_hearing_date: date | None
     created_by: uuid.UUID
