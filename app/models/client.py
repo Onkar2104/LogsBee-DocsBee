@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime, timezone
 
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint, Index, String, Text, UniqueConstraint, false, literal_column
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -70,6 +70,9 @@ class ClientCase(Base):
         CheckConstraint("status IN ('pending', 'active', 'on_hold', 'closed')", name="ck_cases_status"),
         CheckConstraint("template_completion_status IN ('not_applicable', 'draft', 'finalized')", name="ck_cases_template_completion"),
         CheckConstraint("template_completion_status != 'finalized' OR (finalized_at IS NOT NULL AND finalized_by IS NOT NULL)", name="ck_cases_template_finalized"),
+        CheckConstraint("outcome IN ('pending','won','lost','partial','settled','withdrawn','dismissed')", name="ck_cases_outcome"),
+        CheckConstraint("(outcome = 'pending' AND outcome_date IS NULL) OR (outcome != 'pending' AND outcome_date IS NOT NULL)", name="ck_cases_outcome_date"),
+        Index("ix_cases_account_outcome", "account_id", "outcome"),
         Index("ix_cases_account_client_archive", "account_id", "client_id", "is_archived"),
     )
 
@@ -88,6 +91,11 @@ class ClientCase(Base):
     court_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending", server_default="pending")
+    outcome: Mapped[str] = mapped_column(String(30), nullable=False, default="pending", server_default="pending")
+    outcome_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    outcome_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    outcome_updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    outcome_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     filing_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     next_hearing_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
@@ -113,3 +121,21 @@ class CaseAssignment(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     assigned_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class CaseOutcomeHistory(Base):
+    __tablename__ = "case_outcome_history"
+    __table_args__ = (
+        ForeignKeyConstraint(["account_id", "client_id", "case_id"],
+                             ["client_cases.account_id", "client_cases.client_id", "client_cases.id"],
+                             ondelete="RESTRICT", name="fk_outcome_history_case"),
+        Index("ix_outcome_history_case", "account_id", "case_id", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    client_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    case_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    actor_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    previous: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    current: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

@@ -12,7 +12,23 @@ from app.schemas.case import CaseDraftFormatRequest, CaseDraftFormatResponse, Ca
 from app.schemas.logsbee import LogsbeeUserContext
 from app.services.case_service import CaseService
 
+from app.schemas.case import CaseOutcomeUpdate, CasePerformanceResponse
+from app.services.case_outcome import update_outcome, performance
+
 router = APIRouter(tags=["Cases"])
+
+@router.get("/cases/performance", response_model=CasePerformanceResponse,
+            responses=api_responses(401, 403, 422, 500, 502, 503))
+def case_performance(db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
+    return performance(db, user)
+
+
+@router.patch("/cases/{case_id}/outcome", response_model=CaseResponse,
+              responses=api_responses(401, 403, 404, 409, 422, 500, 502, 503))
+def save_case_outcome(case_id: uuid.UUID, data: CaseOutcomeUpdate, db: Session = Depends(get_db),
+                      user: LogsbeeUserContext = Depends(get_current_user)):
+    return update_outcome(db, user, case_id, data)
+
 
 @router.get(
     "/cases",
