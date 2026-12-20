@@ -42,7 +42,7 @@ class ExpenseCreate(BaseModel):
     client_id: UUID
     case_id: UUID | None = None
     category: str = Field(min_length=1, max_length=100)
-    description: str = Field(min_length=1, max_length=5000)
+    description: str = Field(default="", max_length=5000)
     amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     expense_date: date
     due_date: date | None = None
