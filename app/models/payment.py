@@ -144,3 +144,10 @@ class PaymentAllocation(Base):
         CheckConstraint("amount > 0"),
         CheckConstraint("(fee_agreement_id IS NOT NULL AND expense_id IS NULL) OR (fee_agreement_id IS NULL AND expense_id IS NOT NULL)"),
         Index("ix_allocation_transaction","transaction_id"))
+
+
+class ExpenseCategory(Base):
+    __tablename__ = "expense_categories"
+    account_id = Column(UUID(as_uuid=True), primary_key=True)
+    normalized_name = Column(String(300), primary_key=True)
+    name = Column(String(100), nullable=False)

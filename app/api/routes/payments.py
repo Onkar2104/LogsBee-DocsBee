@@ -71,19 +71,36 @@ def case_summary(case_id: UUID, db: Session = Depends(get_db), user=Depends(get_
         success=contracts.Page[contracts.PaymentHistoryItem],
     ),
 )
-def history(client_id: UUID | None = None, page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100), db: Session = Depends(get_db), user=Depends(get_current_user)):
+def history(client_id: UUID | None = None, page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100), db: Session = Depends(get_db), user=Depends(get_current_user), case_id: UUID | None = None):
     account_id, _ = PaymentAccessService.require_admin(user, "payments.view")
     q = db.query(PaymentTransaction).filter_by(account_id=account_id)
     if client_id:
         q = q.filter_by(client_id=client_id)
+    case_amounts = None
+    if case_id is not None:
+        case, _ = CaseService.get_visible(db, user, case_id)
+        if client_id is not None and client_id != case.client_id:
+            raise HTTPException(404, "Case not found.")
+        allocations = db.query(PaymentAllocation.transaction_id.label("transaction_id"),
+                               func.sum(PaymentAllocation.amount).label("case_amount")).filter(
+            PaymentAllocation.account_id == account_id,
+            PaymentAllocation.client_id == case.client_id,
+            (PaymentAllocation.fee_agreement_id.in_(db.query(FeeAgreement.id).filter_by(account_id=account_id, client_id=case.client_id, case_id=case_id))) |
+            (PaymentAllocation.expense_id.in_(db.query(ClientExpense.id).filter_by(account_id=account_id, client_id=case.client_id, case_id=case_id)))
+        ).group_by(PaymentAllocation.transaction_id).subquery()
+        q = q.filter(PaymentTransaction.client_id == case.client_id).join(
+            allocations, allocations.c.transaction_id == PaymentTransaction.id)
+        case_amounts = allocations
     total = q.count()
     rows = q.order_by(PaymentTransaction.payment_date.desc(), PaymentTransaction.id.desc()).offset((page-1)*page_size).limit(page_size).all()
+    scoped = dict(db.query(case_amounts.c.transaction_id, case_amounts.c.case_amount).filter(
+        case_amounts.c.transaction_id.in_([x.id for x in rows])).all()) if case_amounts is not None else {}
     # Admin history already requires organization membership; expose only display names.
     names = dict((row.id, " ".join(filter(None, [row.first_name, row.last_name])))
                  for row in db.query(Client.id, Client.first_name, Client.last_name)
                  .filter(Client.account_id == account_id, Client.id.in_({x.client_id for x in rows})).all()) if rows else {}
     allocated = dict(db.query(PaymentAllocation.transaction_id,func.sum(PaymentAllocation.amount)).filter(PaymentAllocation.account_id==account_id,PaymentAllocation.transaction_id.in_([x.id for x in rows])).group_by(PaymentAllocation.transaction_id).all())
-    return {"items": [{"id": x.id, "client_id": x.client_id, "client_name": names.get(x.client_id), "amount": str(x.amount), "available_credit": str(Decimal("0") if x.reversed_at else x.amount-allocated.get(x.id,Decimal("0"))), "payment_date": x.payment_date, "payment_method": x.payment_method, "transaction_reference": x.transaction_reference, "reversed_at": x.reversed_at, "reversed_by": x.reversed_by, "reversal_reason": x.reversal_reason} for x in rows], "pagination": {"page": page, "page_size": page_size, "total_records": total, "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size<total, "has_previous": page>1}}
+    return {"items": [{"id": x.id, "client_id": x.client_id, "client_name": names.get(x.client_id), "amount": str(scoped[x.id] if case_id is not None else x.amount), "available_credit": str(Decimal("0") if case_id is not None or x.reversed_at else x.amount-allocated.get(x.id,Decimal("0"))), "payment_date": x.payment_date, "payment_method": x.payment_method, "transaction_reference": x.transaction_reference, "reversed_at": x.reversed_at, "reversed_by": x.reversed_by, "reversal_reason": x.reversal_reason} for x in rows], "pagination": {"page": page, "page_size": page_size, "total_records": total, "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size<total, "has_previous": page>1}}
 
 from app.schemas.payment_event import HearingCreate, HearingUpdate
 from app.services.payment_event_service import PaymentEventService
@@ -265,8 +282,12 @@ def adjustment_history(fee_agreement_id: UUID, page: int = Query(1, ge=1), db: S
         success=contracts.ShortPage[contracts.PaymentTarget],
     ),
 )
-def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Query("fee", pattern="^(fee|expense)$"), page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user)):
+def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Query("fee", pattern="^(fee|expense)$"), page: int = Query(1, ge=1), db: Session = Depends(get_db), user=Depends(get_current_user), all_fees: bool = False):
     ClientService.get_visible(db, user, client_id)
+    if all_fees:
+        PaymentAccessService.require_admin(user, "payments.view")
+        if kind != "fee":
+            raise HTTPException(422, "All fees mode is only available for fee agreements.")
     model = FeeAgreement if kind == "fee" else ClientExpense
     q = PaymentAccessService.scope_query(db.query(model), model, user, "payments.view" if kind == "fee" else "payments.expenses.view").filter(model.client_id == client_id)
     if case_id is not None:
@@ -276,7 +297,9 @@ def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Qu
     total = q.count()
     active = db.query(PaymentTransaction.id).filter(PaymentTransaction.reversed_at.is_(None), PaymentTransaction.client_id == client_id)
     items = []
-    for row in q.order_by(model.created_at.desc(), model.id.desc()).offset((page-1)*10).limit(10).all():
+    ordered = q.order_by(model.created_at.desc(), model.id.desc())
+    rows = ordered.all() if all_fees else ordered.offset((page-1)*10).limit(10).all()
+    for row in rows:
         amount = row.agreed_amount if kind == "fee" else row.amount
         if kind == "fee":
             amount += db.query(func.coalesce(func.sum(PaymentAdjustment.amount),0)).filter_by(account_id=row.account_id,client_id=client_id,fee_agreement_id=row.id).scalar()
@@ -285,7 +308,7 @@ def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Qu
         target = PaymentAllocation.fee_agreement_id if kind == "fee" else PaymentAllocation.expense_id
         paid = db.query(func.coalesce(func.sum(PaymentAllocation.amount),0)).filter(PaymentAllocation.account_id == row.account_id, PaymentAllocation.client_id == client_id, target == row.id, PaymentAllocation.transaction_id.in_(active)).scalar()
         items.append({"id":row.id,"case_id":row.case_id,"title":row.title if kind == "fee" else row.category,"schedule":row.payment_schedule if kind == "fee" else None,"amount":str(amount),"paid":str(paid),"outstanding":str(amount-paid)})
-    return {"items":items,"pagination":{"page":page,"total_pages":(total+9)//10,"has_next":page*10<total}}
+    return {"items":items,"pagination":{"page":1 if all_fees else page,"total_pages":int(total > 0) if all_fees else (total+9)//10,"has_next":False if all_fees else page*10<total}}
 
 from datetime import date, datetime, timedelta, timezone
 from app.models.client import Client
@@ -851,3 +874,56 @@ def reminder_delivery_history(page: int=Query(1,ge=1),db: Session=Depends(get_db
     total=q.count()
     rows=q.order_by(ReminderDelivery.created_at.desc(),ReminderDelivery.id.desc()).offset((page-1)*10).limit(10).all()
     return {"items":[{"id":x.id,"client_id":x.client_id,"recipient":x.recipient,"channel":x.event_key.split(":",1)[0],"status":x.status,"created_at":x.created_at} for x in rows],"pagination":{"page":page,"has_next":page*10<total,"total_pages":(total+9)//10}}
+
+
+from app.models.payment import ExpenseCategory
+
+DEFAULT_EXPENSE_CATEGORIES = ("Court fees", "Travel", "Printing and photocopying", "Stamp duty", "Notary fees", "Courier", "Other")
+
+
+class ExpenseCategoryCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=100)
+
+
+def expense_category_names(db, account_id):
+    names = {name.casefold(): name for name in DEFAULT_EXPENSE_CATEGORIES}
+    for (name,) in db.query(ClientExpense.category).filter_by(account_id=account_id).distinct().all():
+        names.setdefault(name.strip().casefold(), name.strip())
+    for row in db.query(ExpenseCategory).filter_by(account_id=account_id).all():
+        names[row.normalized_name] = row.name
+    return sorted(names.values(), key=str.casefold)
+
+
+@router.get(
+    "/payments/expense-categories",
+    responses=api_responses(401, 403, 422, 500, 502, 503, success=list[str]),
+)
+def list_expense_categories(db: Session = Depends(get_db), user=Depends(get_current_user)):
+    account_id, _ = PaymentAccessService.require_admin(user, "payments.expenses.manage")
+    return expense_category_names(db, account_id)
+
+
+@router.post(
+    "/payments/expense-categories",
+    status_code=201,
+    responses=api_responses(
+        401, 403, 409, 422, 500, 502, 503,
+        success=str,
+        success_status=201,
+    ),
+)
+def add_expense_category(data: ExpenseCategoryCreate, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    account_id, _ = PaymentAccessService.require_admin(user, "payments.expenses.manage")
+    name = " ".join(data.name.split())
+    if not name:
+        raise HTTPException(422, "Enter a category name.")
+    normalized = name.casefold()
+    if any(" ".join(value.split()).casefold() == normalized for value in expense_category_names(db, account_id)):
+        raise HTTPException(409, "This category already exists.")
+    stmt = pg_insert(ExpenseCategory).values(account_id=account_id, normalized_name=normalized, name=name).on_conflict_do_nothing()
+    if db.execute(stmt).rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "This category already exists.")
+    db.commit()
+    return name
