@@ -124,22 +124,23 @@ class TemplateWorkspaceSave(TemplateRequest):
     formatted_content_html: str | None = Field(default=None, min_length=1, max_length=200000)
     active_content_variant: Literal["original", "formatted"] = "original"
     field_schema: TemplateFieldSchema | None = None
+    confirm_no_fields: StrictBool = False
 
     @field_validator("language_code")
     @classmethod
     def language(cls, value):
         return normalize_language(value)
 
-    # @model_validator(mode="after")
-    # def check_field_confirmation(self):
-    #     if self.field_schema is None and self.confirm_no_fields:
-    #         raise ValueError("No-fields confirmation requires a field schema.")
-    #     if self.field_schema is not None:
-    #         if not self.field_schema.fields and not self.confirm_no_fields:
-    #             raise ValueError("Explicit no-fields confirmation is required.")
-    #         if self.field_schema.fields and self.confirm_no_fields:
-    #             raise ValueError("No-fields confirmation cannot include configured fields.")
-    #     return self
+    @model_validator(mode="after")
+    def check_field_confirmation(self):
+        if self.field_schema is None and self.confirm_no_fields:
+            raise ValueError("No-fields confirmation requires a field schema.")
+        if self.field_schema is not None:
+            if not self.field_schema.fields and not self.confirm_no_fields:
+                raise ValueError("Explicit no-fields confirmation is required.")
+            if self.field_schema.fields and self.confirm_no_fields:
+                raise ValueError("No-fields confirmation cannot include configured fields.")
+        return self
 
 
 
