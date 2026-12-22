@@ -649,3 +649,28 @@ def test_case_attempt_budgets_reserve_fallback(monkeypatch):
     assert calls[1][1] <= 5
     assert calls[2][1] >= 15
     assert calls[2][0] == "gemini-3.6-flash"
+
+
+@pytest.mark.parametrize("case_preparation", [True, False])
+def test_thinking_override_is_scoped_to_case_fallback(monkeypatch, case_preparation):
+    case_settings(monkeypatch)
+    calls = []
+
+    async def request(client, model, payload, timeout, budget, *, retry):
+        calls.append((model, payload["generationConfig"]))
+        if len(calls) == 1:
+            return httpx.Response(503, request=httpx.Request("POST", "https://example.com"))
+        return model_plan("https://example.com", anchor_plan("Name:"))
+
+    monkeypatch.setattr(analysis, "_request", request)
+    result = analysis.analyze_template("<p>Name:</p>", "en", single_attempt=case_preparation)
+    assert "{{client.full_name}}" in result["content_html"]
+    assert len(calls) == 2
+    assert calls[0][0] == "gemini-3.5-flash-lite"
+    assert "thinkingConfig" not in calls[0][1]
+    assert calls[1][0] == "gemini-3.6-flash"
+    if case_preparation:
+        assert calls[1][1]["thinkingConfig"] == {"thinkingLevel": "minimal"}
+    else:
+        assert "thinkingConfig" not in calls[1][1]
+    assert calls[0][1]["responseSchema"] == calls[1][1]["responseSchema"]
