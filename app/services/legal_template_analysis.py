@@ -26,6 +26,9 @@ from app.services.legal_template_analysis_validation import (
 logger = logging.getLogger(__name__)
 CASE_ANALYSIS_BUDGET_SECONDS = 30.0
 CORRECTION_BUDGET_SECONDS = 10.0
+CASE_INITIAL_BUDGET_SECONDS = 8.0
+CASE_CORRECTION_BUDGET_SECONDS = 5.0
+CASE_FALLBACK_RESERVE_SECONDS = 15.0
 
 
 RESPONSE_SCHEMA = {
@@ -172,7 +175,7 @@ def analyze_template(html: str, language: str, *, single_attempt: bool = False, 
     )
     if single_attempt:
         # Reserve part of the case budget for correction or the existing fallback.
-        attempts = (("gemini-3.5-flash-lite", min(15.0, fallback_read)), attempts[1])
+        attempts = (("gemini-3.5-flash-lite", min(CASE_INITIAL_BUDGET_SECONDS, primary_read)), attempts[1])
     budget = CASE_ANALYSIS_BUDGET_SECONDS if single_attempt else sum(read for _, read in attempts)
     deadline = started + budget if deadline is None else min(deadline, started + budget)
     run = partial(_run_analysis, source, payload, attempts, deadline, case_preparation=single_attempt)
@@ -270,8 +273,13 @@ async def _run_analysis(source, payload, models, deadline, *, case_preparation):
             transient = False
             try:
                 timeout = httpx.Timeout(connect=connect, read=read, write=write, pool=connect)
+                attempt_budget = min(read, remaining)
+                if case_preparation and phase in ("initial", "correction") and attempts:
+                    attempt_budget = min(attempt_budget, max(0.0, remaining - CASE_FALLBACK_RESERVE_SECONDS))
+                    if attempt_budget <= 0:
+                        continue
                 response = await _request(client, model, current_payload, timeout,
-                                          min(read, remaining), retry=attempt > 1)
+                                          attempt_budget, retry=attempt > 1)
                 response.raise_for_status()
                 stage = "provider_response"
                 candidate = response.json()["candidates"][0]
@@ -321,13 +329,15 @@ async def _run_analysis(source, payload, models, deadline, *, case_preparation):
                 failure = (502, PLAN_FAILURE if plan_error else PROVIDER_FAILURE)
                 if plan_error and not correction_used:
                     correction, keys = _correction_payload(payload, stage, reason, exc, raw)
-                    attempts.insert(0, (model, min(read, CORRECTION_BUDGET_SECONDS), correction, keys, "correction"))
+                    correction_budget = CASE_CORRECTION_BUDGET_SECONDS if case_preparation else CORRECTION_BUDGET_SECONDS
+                    if not case_preparation or not attempts or deadline - time.monotonic() > CASE_FALLBACK_RESERVE_SECONDS + 1.0:
+                        attempts.insert(0, (model, min(read, correction_budget), correction, keys, "correction"))
                     correction_used = True
                 transient = isinstance(exc, httpx.HTTPError)
             logger.warning("Template analysis attempt failed (model=%s, attempt=%s, phase=%s, stage=%s, "
                            "reason=%s, elapsed_ms=%s)", model, attempt, phase, stage, reason,
                            int((time.monotonic() - started_at) * 1000))
-            if transient and attempts:
+            if transient and attempts and not case_preparation:
                 delay = min(5.0, 2 ** min(provider_failures, 2) + random.uniform(0, 0.5))
                 provider_failures += 1
                 if time.monotonic() + delay < deadline:
