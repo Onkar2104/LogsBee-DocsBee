@@ -278,7 +278,15 @@ async def _run_analysis(source, payload, models, deadline, *, case_preparation):
                     attempt_budget = min(attempt_budget, max(0.0, remaining - CASE_FALLBACK_RESERVE_SECONDS))
                     if attempt_budget <= 0:
                         continue
-                response = await _request(client, model, current_payload, timeout,
+                # Only case template field identification uses this override.
+                # Never mutate the shared payload or formatting configuration.
+                request_payload = current_payload
+                if case_preparation and model == "gemini-3.6-flash":
+                    request_payload = {**current_payload, "generationConfig": {
+                        **current_payload["generationConfig"],
+                        "thinkingConfig": {"thinkingLevel": "minimal"},
+                    }}
+                response = await _request(client, model, request_payload, timeout,
                                           attempt_budget, retry=attempt > 1)
                 response.raise_for_status()
                 stage = "provider_response"
