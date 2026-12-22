@@ -74,9 +74,9 @@ class GoogleDriveService:
         return connection
 
     @staticmethod
-    def authorization_url(db: Session, user_id: str) -> str:
+    def authorization_url(db: Session, user_id: str, *, recovery: bool = False) -> str:
         GoogleDriveService._configured()
-        state = secrets.token_urlsafe(40)
+        state = ('r_' if recovery else '') + secrets.token_urlsafe(40)
         db.query(GoogleOAuthState).filter(
             GoogleOAuthState.user_id == GoogleDriveService._user_id(user_id)
         ).delete(synchronize_session=False)
