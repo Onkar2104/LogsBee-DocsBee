@@ -153,13 +153,23 @@ def read_retention_notice(notice_id: uuid.UUID, db: Session = Depends(get_db),
     responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503, success=contracts.DriveStatus),
 )
 def google_drive_status(
+    verify: bool = Query(default=False),
     db: Session = Depends(get_db),
     user: LogsbeeUserContext = Depends(get_current_user),
 ):
     connection = GoogleDriveService.connection(db, user.id)
+    reauth_required = False
+    if verify and connection is not None:
+        try:
+            GoogleDriveService._access_token(db, connection)
+        except CodedHTTPException as exc:
+            if exc.code != ErrorCode.GOOGLE_DRIVE_REAUTH_REQUIRED:
+                raise
+            reauth_required = True
     return {
-        "connected": connection is not None,
+        "connected": connection is not None and not reauth_required,
         "google_email": connection.google_email if connection else None,
+        "reauth_required": reauth_required,
     }
 
 
