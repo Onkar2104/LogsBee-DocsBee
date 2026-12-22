@@ -43,6 +43,7 @@ class ErrorCode(StrEnum):
     SESSION_EXPIRED = "SESSION_EXPIRED"
     INCORRECT_CURRENT_PASSWORD = "INCORRECT_CURRENT_PASSWORD"
     DRIVE_NOT_CONNECTED = "DRIVE_NOT_CONNECTED"
+    GOOGLE_DRIVE_REAUTH_REQUIRED = "GOOGLE_DRIVE_REAUTH_REQUIRED"
     DOCUMENT_CONTENT_EXPIRED = "DOCUMENT_CONTENT_EXPIRED"
     CASE_ALREADY_ARCHIVED = "CASE_ALREADY_ARCHIVED"
     PAYMENT_ALREADY_RECORDED = "PAYMENT_ALREADY_RECORDED"
@@ -92,6 +93,7 @@ MESSAGES = {
     ErrorCode.OTP_COOLDOWN_ACTIVE: "Please wait before requesting another verification code.",
     ErrorCode.SESSION_EXPIRED: "Your session may have expired. Please sign in again.",
     ErrorCode.INCORRECT_CURRENT_PASSWORD: "Current password is incorrect.",
+    ErrorCode.GOOGLE_DRIVE_REAUTH_REQUIRED: "Your Google Drive authorization has expired. Please reconnect Google Drive.",
     ErrorCode.DRIVE_NOT_CONNECTED: "Connect or reconnect Google Drive and try again.",
     ErrorCode.DOCUMENT_CONTENT_EXPIRED: "The document content has expired.",
     ErrorCode.CASE_ALREADY_ARCHIVED: "Restore the case before making changes.",
