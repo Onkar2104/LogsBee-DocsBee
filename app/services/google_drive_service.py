@@ -74,9 +74,9 @@ class GoogleDriveService:
         return connection
 
     @staticmethod
-    def authorization_url(db: Session, user_id: str) -> str:
+    def authorization_url(db: Session, user_id: str, *, recovery: bool = False) -> str:
         GoogleDriveService._configured()
-        state = secrets.token_urlsafe(40)
+        state = ('r_' if recovery else '') + secrets.token_urlsafe(40)
         db.query(GoogleOAuthState).filter(
             GoogleOAuthState.user_id == GoogleDriveService._user_id(user_id)
         ).delete(synchronize_session=False)
@@ -120,12 +120,10 @@ class GoogleDriveService:
                 or "expired or revoked" in google_error.lower()
                 or "token has been expired" in google_error.lower()
             ):
-                raise HTTPException(
-                    status_code=401,
-                    detail=(
-                        "Your Google Drive connection has expired or been revoked. "
-                        "Reconnect Google Drive in Profile & Settings > Drive, then try the backup again."
-                    ),
+                raise CodedHTTPException(
+                    status_code=409,
+                    detail="Your Google Drive authorization has expired. Please reconnect Google Drive.",
+                    code=ErrorCode.GOOGLE_DRIVE_REAUTH_REQUIRED,
                 ) from exc
 
             reason = f" Google response: {google_error}." if google_error else ""

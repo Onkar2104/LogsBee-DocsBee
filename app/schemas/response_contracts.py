@@ -597,6 +597,7 @@ class DriveConnect(BaseModel):
 class DriveStatus(BaseModel):
     connected: bool
     google_email: str | None
+    reauth_required: bool = False
 
 class RetentionNotice(BaseModel):
     id: UUID

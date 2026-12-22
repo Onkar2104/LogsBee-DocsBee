@@ -39,10 +39,11 @@ ALLOWED_RECORDING_TYPES = {
     responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503, success=contracts.DriveConnect),
 )
 def connect_google_drive(
+    recovery: bool = Query(default=False),
     db: Session = Depends(get_db),
     user: LogsbeeUserContext = Depends(get_current_user),
 ):
-    return {"authorization_url": GoogleDriveService.authorization_url(db, user.id)}
+    return {"authorization_url": GoogleDriveService.authorization_url(db, user.id, recovery=recovery)}
 
 
 @router.get(
@@ -58,6 +59,16 @@ def google_drive_callback(
     db: Session = Depends(get_db),
 ):
     base_url = settings.frontend_app_url.rstrip("/")
+    recovery = bool(state and state.startswith("r_"))
+    if recovery:
+        base_url += "/drive/reauth-complete"
+        if error or not code:
+            return RedirectResponse(f"{base_url}?google_drive=error")
+        try:
+            GoogleDriveService.complete_oauth(db, code, state)
+            return RedirectResponse(f"{base_url}?google_drive=connected")
+        except Exception:
+            return RedirectResponse(f"{base_url}?google_drive=error")
     if error or not code or not state:
         return RedirectResponse(f"{base_url}/drive?google_drive=error")
     try:
@@ -142,13 +153,23 @@ def read_retention_notice(notice_id: uuid.UUID, db: Session = Depends(get_db),
     responses=api_responses(401, 403, 404, 410, 422, 500, 502, 503, success=contracts.DriveStatus),
 )
 def google_drive_status(
+    verify: bool = Query(default=False),
     db: Session = Depends(get_db),
     user: LogsbeeUserContext = Depends(get_current_user),
 ):
     connection = GoogleDriveService.connection(db, user.id)
+    reauth_required = False
+    if verify and connection is not None:
+        try:
+            GoogleDriveService._access_token(db, connection)
+        except CodedHTTPException as exc:
+            if exc.code != ErrorCode.GOOGLE_DRIVE_REAUTH_REQUIRED:
+                raise
+            reauth_required = True
     return {
-        "connected": connection is not None,
+        "connected": connection is not None and not reauth_required,
         "google_email": connection.google_email if connection else None,
+        "reauth_required": reauth_required,
     }
 
 
