@@ -120,12 +120,10 @@ class GoogleDriveService:
                 or "expired or revoked" in google_error.lower()
                 or "token has been expired" in google_error.lower()
             ):
-                raise HTTPException(
-                    status_code=401,
-                    detail=(
-                        "Your Google Drive connection has expired or been revoked. "
-                        "Reconnect Google Drive in Profile & Settings > Drive, then try the backup again."
-                    ),
+                raise CodedHTTPException(
+                    status_code=409,
+                    detail="Your Google Drive authorization has expired. Please reconnect Google Drive.",
+                    code=ErrorCode.GOOGLE_DRIVE_REAUTH_REQUIRED,
                 ) from exc
 
             reason = f" Google response: {google_error}." if google_error else ""
