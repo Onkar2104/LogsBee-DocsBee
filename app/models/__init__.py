@@ -39,7 +39,7 @@ __all__ += ["LegalTemplate", "LegalTemplateVersion", "CaseTemplateDetail", "Temp
 
 # Existing SQL-managed table from migration 0017. Register metadata only;
 # assignment enforcement remains in the PostgreSQL triggers.
-from sqlalchemy import Boolean, Column, Table, false
+from sqlalchemy import Boolean, Column, DateTime, String, Table, false
 from sqlalchemy.dialects.postgresql import UUID
 from app.db.base import Base
 
@@ -49,4 +49,17 @@ employee_assignment_guards = Table(
     Column("account_id", UUID(as_uuid=True), primary_key=True),
     Column("user_id", UUID(as_uuid=True), primary_key=True),
     Column("blocked", Boolean, nullable=False, server_default=false()),
+)
+
+gemini_call_state = Table(
+    "gemini_call_state",
+    Base.metadata,
+    Column("scope", String(80), primary_key=True),
+    Column("target", String(80), primary_key=True),
+    Column("observed_at", DateTime(timezone=True), nullable=False),
+    Column("blocked_until", DateTime(timezone=True)),
+    Column("classification", String(20)),
+    Column("retry_known", Boolean, nullable=False, server_default=false()),
+    Column("lease_token", UUID(as_uuid=True)),
+    Column("lease_until", DateTime(timezone=True)),
 )

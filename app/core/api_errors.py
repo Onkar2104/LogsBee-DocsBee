@@ -31,6 +31,7 @@ class ErrorCode(StrEnum):
     UNSUPPORTED_MEDIA_TYPE = "UNSUPPORTED_MEDIA_TYPE"
     VALIDATION_ERROR = "VALIDATION_ERROR"
     RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED"
+    AI_QUOTA_EXHAUSTED = "AI_QUOTA_EXHAUSTED"
     INTERNAL_ERROR = "INTERNAL_ERROR"
     UPSTREAM_SERVICE_ERROR = "UPSTREAM_SERVICE_ERROR"
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
@@ -82,6 +83,7 @@ MESSAGES = {
     ErrorCode.UNSUPPORTED_MEDIA_TYPE: "This file type is not supported.",
     ErrorCode.VALIDATION_ERROR: "Please check the highlighted fields.",
     ErrorCode.RATE_LIMIT_EXCEEDED: "Too many attempts. Please wait and try again.",
+    ErrorCode.AI_QUOTA_EXHAUSTED: "AI is temporarily unavailable due to high usage. Please try again later.",
     ErrorCode.INTERNAL_ERROR: "Something went wrong. Please try again.",
     ErrorCode.UPSTREAM_SERVICE_ERROR: "A required service is temporarily unavailable.",
     ErrorCode.SERVICE_UNAVAILABLE: "The service is temporarily unavailable.",

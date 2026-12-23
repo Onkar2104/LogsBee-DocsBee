@@ -16,7 +16,11 @@ import httpx
 from fastapi import HTTPException
 
 from app.core.config import settings
-from app.core.performance import measure, measure_operation
+from app.core.performance import measure_operation
+from app.services.gemini_client import (
+    GeminiOperation, QuotaUnavailable, TRANSIENT_STATUSES, budget_seconds,
+    candidate_text, model_sequence,
+)
 from app.services.legal_formatting_guidance import (
     get_document_type_guidance,
     get_fallback_section_heading,
@@ -25,28 +29,6 @@ from app.services.legal_drafting_guidance import get_legal_drafting_guidance
 
 logger = logging.getLogger(__name__)
 
-
-def _log_gemini_rate_limit(response: httpx.Response, model: str) -> None:
-    """Log provider metadata only; error bodies can echo confidential request data."""
-    provider_status = None
-    try:
-        payload = response.json()
-        error = payload.get("error", {}) if isinstance(payload, dict) else {}
-        if isinstance(error, dict):
-            provider_status = error.get("status")
-    except (ValueError, TypeError):
-        pass
-    retry_after = response.headers.get("Retry-After")
-    logger.warning(
-        "Gemini rate limit received (model=%s, http_status=%s, provider_status=%s, retry_after=%s)",
-        model,
-        response.status_code,
-        provider_status,
-        retry_after,
-    )
-
-
-GEMINI_MODEL = "gemini-3.8-flash"
 
 MAX_SOURCE_CHARACTERS = 30000
 
@@ -218,6 +200,53 @@ def sanitize_editor_html(value: str) -> tuple[str, str]:
     if not plain_text:
         raise HTTPException(status_code=422, detail="Formatted content cannot be empty.")
     return safe_html, plain_text
+
+
+
+def _generation_response(gemini, models, payload, primary_timeout, fallback_timeout, *, correction_from=None):
+    """Keep the primary's one transient retry and the existing correction limit."""
+    selected = models[models.index(correction_from):] if correction_from else models
+    failure_status = None
+    for index, model in enumerate(selected):
+        if not gemini.can_attempt:
+            break
+        timeout = primary_timeout if model == models[0] else fallback_timeout
+        retries = 1 if index == 0 and not correction_from else 0
+        for attempt in range(retries + 1):
+            if not gemini.can_attempt:
+                break
+            budget = None
+            if gemini.operation == "template_workspace_format" and index + 1 < len(selected):
+                budget = min(timeout.read, gemini.remaining - min(fallback_timeout.read, gemini.remaining / 2))
+            try:
+                response = gemini.request_sync(model, payload, timeout, budget)
+            except QuotaUnavailable:
+                if not gemini.quota:
+                    raise gemini.quota_error(selected) from None
+                break
+            except (httpx.TimeoutException, TimeoutError):
+                failure_status = failure_status or 502
+                delay = 1.0
+            else:
+                if response.status_code not in TRANSIENT_STATUSES:
+                    response.raise_for_status()
+                    return response, model
+                failure_status = failure_status or 503
+                delay = gemini.last_retry_delay or 1.0
+            if attempt < retries and delay <= 10 and delay < gemini.remaining and gemini.can_attempt:
+                with measure_operation("gemini_retry"):
+                    time.sleep(delay)
+            else:
+                break
+        if correction_from and model not in gemini.unavailable:
+            break
+    if gemini.remaining <= 0:
+        raise HTTPException(504, "AI formatting took too long to complete.")
+    if failure_status is None and all(model in gemini.unavailable for model in selected):
+        raise gemini.quota_error(selected)
+    if failure_status == 502:
+        raise HTTPException(502, "AI formatting timed out. Please try again in a moment.")
+    raise HTTPException(503, "AI formatting is temporarily unavailable. Please try again in a moment.")
 
 
 class DocumentFormattingService:
@@ -688,7 +717,6 @@ class DocumentFormattingService:
         return True
 
     @classmethod
-    @measure("gemini_ai")
     def format_transcript(
         cls,
         transcript: str,
@@ -698,6 +726,7 @@ class DocumentFormattingService:
         document_title: str = "",
         additional_legal_details: dict | None = None,
         template_improvement: bool = False,
+        operation: str | None = None,
     ) -> tuple[dict, str]:
         source = (transcript or "").strip()
         if not source:
@@ -868,7 +897,6 @@ class DocumentFormattingService:
                 "into the relevant document fields. If a value is bracketed as a placeholder, retain it as a clearly marked placeholder. "
                 "Never infer or complete any part of an address, date, PIN code, or confirmation beyond the supplied value."
             )
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
         if template_improvement:
             system_instruction += (
                 " TEMPLATE IMPROVEMENT: preserve all visible source text exactly, in order, including headings, "
@@ -906,139 +934,52 @@ class DocumentFormattingService:
                     }, "required": ["index", "role"]},
                 }}, "required": ["layout"],
             }
+        policy = (
+            "legal_draft" if is_drafting and legal_context is not None else
+            "template_format" if template_improvement else
+            operation or "document_format"
+        )
+        models = model_sequence(settings, policy)
+        primary_read = settings.document_ai_timeout_seconds
+        fallback_read = min(primary_read, max(1.0, settings.document_ai_fallback_timeout_seconds))
+        primary_timeout = httpx.Timeout(connect=15.0, read=primary_read, write=30.0, pool=15.0)
+        fallback_timeout = httpx.Timeout(connect=15.0, read=fallback_read, write=30.0, pool=15.0)
+        correction_allowed = not template_improvement and (legal_context is not None or is_drafting)
+        total = 2 * primary_read + (len(models) - 1) * fallback_read + 10
+        if correction_allowed:
+            total += primary_read
+        budget = budget_seconds(settings, policy, min(total, 730))
+        if operation == "template_workspace_format":
+            budget = min(budget, budget_seconds(settings, operation, 170))
+        operation_name = operation or (
+            "legal_draft_continuation" if policy == "legal_draft" and additional_legal_details else policy
+        )
+        with GeminiOperation(
+            operation_name, settings, time.monotonic() + budget,
+            len(models) + 1 + int(correction_allowed),
+        ) as gemini:
+            return cls._format_with_gemini(
+                gemini, models, payload, primary_timeout, fallback_timeout, source,
+                legal_context, drafting_mode, document_mode, document_title,
+                template_improvement, is_drafting, required_source_ids,
+            )
+
+    @classmethod
+    def _format_with_gemini(
+        cls, gemini, models, payload, primary_timeout, fallback_timeout, source,
+        legal_context, drafting_mode, document_mode, document_title,
+        template_improvement, is_drafting, required_source_ids,
+    ):
         try:
-            # Keep the primary model's existing retry, then try two independently
-            # bounded fallback models. A slow fallback must not block the last resort.
-            primary_timeout = httpx.Timeout(
-                connect=15.0,
-                read=settings.document_ai_timeout_seconds,
-                write=30.0,
-                pool=15.0,
+            response, response_model = _generation_response(
+                gemini, models, payload, primary_timeout, fallback_timeout,
             )
-            fallback_read_timeout = min(
-                settings.document_ai_timeout_seconds,
-                max(1.0, settings.document_ai_fallback_timeout_seconds),
-            )
-            fallback_timeout = httpx.Timeout(
-                connect=15.0,
-                read=fallback_read_timeout,
-                write=30.0,
-                pool=15.0,
-            )
-            headers = {"x-goog-api-key": settings.gemini_api_key}
-            transient_statuses = {500, 502, 503, 504}
-            fallback_models = ("gemini-3.6-flash", "gemini-3.5-flash-lite")
-            response = None
-            response_model = GEMINI_MODEL
-            last_transient_response = None
-            last_timeout_error = None
-            primary_failure_status = None
-            provider_attempt_count = 0
-            provider_elapsed_ms = 0
-
-            model_attempts = [(GEMINI_MODEL, primary_timeout, 2)]
-            model_attempts.extend(
-                (model, fallback_timeout, 1) for model in fallback_models
-            )
-
-            for model_index, (model, request_timeout, max_attempts) in enumerate(model_attempts):
-                model_url = (
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-                )
-                if model_index:
-                    logger.warning(
-                        "Gemini model unavailable; trying fallback (model=%s, fallback_index=%s)",
-                        model,
-                        model_index,
-                    )
-
-                for attempt in range(max_attempts):
-                    started_at = time.monotonic()
-                    provider_attempt_count += 1
-                    try:
-                        candidate_response = httpx.post(
-                            model_url,
-                            headers=headers,
-                            json=payload,
-                            timeout=request_timeout,
-                        )
-                    except httpx.TimeoutException as exc:
-                        last_timeout_error = exc
-                        if model_index == 0 and primary_failure_status is None:
-                            primary_failure_status = 502
-                        elapsed_ms = int((time.monotonic() - started_at) * 1000)
-                        logger.warning(
-                            "Gemini request timed out (model=%s, attempt=%s, elapsed_ms=%s)",
-                            model,
-                            attempt + 1,
-                            elapsed_ms,
-                        )
-                        if attempt + 1 < max_attempts:
-                            with measure_operation("gemini_retry"):
-                                time.sleep(1.0)
-                        continue
-
-                    elapsed_ms = int((time.monotonic() - started_at) * 1000)
-                    provider_elapsed_ms = elapsed_ms
-                    if candidate_response.status_code == 429:
-                        _log_gemini_rate_limit(candidate_response, model)
-                        raise HTTPException(
-                            status_code=429,
-                            detail="Document formatting is temporarily busy. Please try again later.",
-                        )
-
-                    if candidate_response.status_code in transient_statuses:
-                        last_transient_response = candidate_response
-                        if model_index == 0 and primary_failure_status is None:
-                            primary_failure_status = 503
-                        retry_after = candidate_response.headers.get("Retry-After")
-                        logger.warning(
-                            "Gemini returned a transient provider error (model=%s, status=%s, attempt=%s, elapsed_ms=%s, retry_after=%s)",
-                            model,
-                            candidate_response.status_code,
-                            attempt + 1,
-                            elapsed_ms,
-                            retry_after,
-                        )
-                        if attempt + 1 < max_attempts:
-                            try:
-                                delay = min(10.0, max(0.0, float(retry_after))) if retry_after else 1.0
-                            except (TypeError, ValueError):
-                                delay = 1.0
-                            with measure_operation("gemini_retry"):
-                                time.sleep(delay)
-                        continue
-
-                    response = candidate_response
-                    response_model = model
-                    break
-
-                if response is not None:
-                    break
-
-            if response is None:
-                # A final provider 5xx is more actionable than a preceding timeout.
-                if primary_failure_status == 503 or (primary_failure_status is None and last_transient_response is not None):
-                    raise HTTPException(
-                        status_code=503,
-                        detail="AI formatting is temporarily unavailable. Please try again in a moment.",
-                    )
-                if last_timeout_error is not None:
-                    raise HTTPException(
-                        status_code=502,
-                        detail="AI formatting timed out. Please try again in a moment.",
-                    )
-                raise HTTPException(
-                    status_code=503,
-                    detail="Document formatting is temporarily unavailable. Please try again.",
-                )
-
-            response.raise_for_status()
             data = response.json()
-            raw = data["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(raw)
+            parsed = json.loads(candidate_text(data))
         except HTTPException as exc:
-            if template_improvement and exc.status_code in (429, 502, 503):
+            if template_improvement and (
+                exc.status_code in (502, 503) or (exc.status_code == 429 and not gemini.quota)
+            ):
                 logger.warning("Template improvement provider unavailable; preserving source layout")
                 return cls._template_source_fallback(source)
             raise
@@ -1046,11 +987,8 @@ class DocumentFormattingService:
             # Log diagnostic metadata only. Never log transcript text, API keys,
             # request payloads, or provider response bodies.
             status_code = getattr(getattr(exc, "response", None), "status_code", None)
-            logger.exception(
-                "Gemini document formatting failed (exception_type=%s, provider_status=%s)",
-                type(exc).__name__,
-                status_code,
-            )
+            logger.warning("gemini_validation_failed operation=%s error_type=%s http_status=%s request_id=%s",
+                           gemini.operation, type(exc).__name__, status_code, gemini.request_id)
             if template_improvement:
                 logger.warning("Template improvement response unavailable; preserving source layout")
                 return cls._template_source_fallback(source)
@@ -1059,21 +997,8 @@ class DocumentFormattingService:
             raise HTTPException(status_code=502, detail="Document formatting is temporarily unavailable. Please try again.") from exc
         if template_improvement:
             structured, html = cls._template_layout_result(source, parsed)
-            candidate = data.get("candidates", [{}])[0]
-            usage = data.get("usageMetadata") or {}
-            logger.info(
-                "Gemini template layout completed (model=%s, provider_ms=%s, finish_reason=%s, input_chars=%s, input_blocks=%s, output_chars=%s, prompt_tokens=%s, output_tokens=%s, attempts=%s, validation=%s)",
-                response_model,
-                provider_elapsed_ms,
-                candidate.get("finishReason"),
-                len(source),
-                len([line for line in source.splitlines() if line.strip()]),
-                len(raw),
-                usage.get("promptTokenCount"),
-                usage.get("candidatesTokenCount"),
-                provider_attempt_count,
-                "accepted" if not structured.get("formatting_fallback") else "invalid_layout_fallback",
-            )
+            if not structured.get("formatting_fallback"):
+                gemini.validated(response_model)
             return structured, html
         try:
             structured = cls._validate_result(
@@ -1083,7 +1008,7 @@ class DocumentFormattingService:
             )
             if document_mode == "draft" and not legal_context:
                 _validate_draft_numeric_facts(structured, source)
-        except HTTPException as validation_error:
+        except HTTPException:
             if not legal_context and document_mode != "draft":
                 raise
 
@@ -1117,16 +1042,12 @@ class DocumentFormattingService:
                         "\n\nCorrect the structure while preserving the original source exactly."
                     )
                 )
-                retry_response = httpx.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{response_model}:generateContent",
-                    headers=headers,
-                    json=retry_payload,
-                    timeout=primary_timeout if response_model == GEMINI_MODEL else fallback_timeout,
+                gemini.fallback_reason = "validation_correction"
+                retry_response, response_model = _generation_response(
+                    gemini, models, retry_payload, primary_timeout, fallback_timeout,
+                    correction_from=response_model,
                 )
-                retry_response.raise_for_status()
-                retry_data = retry_response.json()
-                retry_raw = retry_data["candidates"][0]["content"]["parts"][0]["text"]
-                retry_parsed = json.loads(retry_raw)
+                retry_parsed = json.loads(candidate_text(retry_response.json()))
                 structured = cls._validate_result(
                     retry_parsed,
                     required_source_ids=required_source_ids,
@@ -1134,7 +1055,9 @@ class DocumentFormattingService:
                 )
                 if document_mode == "draft" and not legal_context:
                     _validate_draft_numeric_facts(structured, source)
-            except Exception as retry_error:
+            except (HTTPException, httpx.HTTPError, KeyError, IndexError, ValueError, TypeError) as retry_error:
+                if isinstance(retry_error, HTTPException) and retry_error.status_code == 429:
+                    raise
                 logger.warning(
                     "Legal formatting correction attempt failed validation or provider request (exception_type=%s)",
                     type(retry_error).__name__,
@@ -1166,19 +1089,14 @@ class DocumentFormattingService:
                 structured["formatting_fallback"] = True
                 structured["formatting_fallback_reason"] = "source_preservation_fallback"
                 logger.warning(
-                    "Legal formatting used verbatim source fallback after validation failure (original_error=%s)",
-                    validation_error.detail,
+                    "Legal formatting preserved source after failed correction (request_id=%s)",
+                    gemini.request_id,
                 )
-
-        if template_improvement:
-            html = cls._to_html(structured)
-            _, visible = sanitize_editor_html(html)
-            if " ".join(visible.split()) != " ".join(source.split()):
-                logger.warning("Template improvement changed visible wording; preserving source layout")
-                return cls._template_source_fallback(source)
-            return structured, html
 
         if legal_context and legal_context.get("document_type_id") == "divorce-petition-draft":
             structured = cls._normalize_divorce_petition_layout(structured)
 
-        return structured, cls._to_html(structured)
+        html = cls._to_html(structured)
+        if not structured.get("formatting_fallback"):
+            gemini.validated(response_model)
+        return structured, html

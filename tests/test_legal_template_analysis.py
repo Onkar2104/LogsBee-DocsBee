@@ -167,7 +167,7 @@ def test_ai_fallback_success(monkeypatch, failures):
     mock_provider(monkeypatch, post)
     result = analysis.analyze_template("<p>Name:</p>", "en")
     assert "{{client.full_name}}" in result["content_html"]
-    expected = ["gemini-3.5-flash-lite", "gemini-3.6-flash", analysis.GEMINI_MODEL]
+    expected = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"]
     assert len(calls) == failures + 1
     assert all(f"/{model}:generateContent" in url for model, url in zip(expected, calls))
 

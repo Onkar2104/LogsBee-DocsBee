@@ -1,6 +1,5 @@
 """Analyze reusable templates only; never pass selected client or case records."""
 import asyncio
-from contextlib import nullcontext
 from functools import partial
 import hashlib
 import json
@@ -9,14 +8,16 @@ import random
 import time
 
 import httpx
-from anyio import NoEventLoopError, from_thread
 from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.core.config import settings
 from app.core.performance import measure_operation
 from app.schemas.legal_template_fields import PROFILE_FIELDS, CASE_FIELDS
-from app.services.document_formatting_service import GEMINI_MODEL
+from app.services.gemini_client import (
+    GeminiOperation, GeminiSafetyError, QuotaUnavailable, budget_seconds, candidate_text,
+    model_sequence, run_sync, send_request,
+)
 from app.services.legal_template_languages import normalize_language
 from app.services.legal_template_analysis_validation import (
     FIELD_ALIASES, AnchorPlan, AnchorLocationError, OffsetLocationError, compile_anchor_plan, parse_source,
@@ -168,23 +169,17 @@ def analyze_template(html: str, language: str, *, single_attempt: bool = False, 
     }
     primary_read = settings.document_ai_timeout_seconds
     fallback_read = min(primary_read, max(1.0, settings.document_ai_fallback_timeout_seconds))
-    attempts = (
-        ("gemini-3.5-flash-lite", primary_read),
-        ("gemini-3.6-flash", fallback_read),
-        (GEMINI_MODEL, fallback_read),
+    policy = "case_template_fields" if single_attempt else "template_fields"
+    models = model_sequence(settings, policy)
+    initial = min(CASE_INITIAL_BUDGET_SECONDS, primary_read) if single_attempt else primary_read
+    attempts = ((models[0], initial), *((model, fallback_read) for model in models[1:]))
+    default_budget = CASE_ANALYSIS_BUDGET_SECONDS if single_attempt else min(
+        300, sum(read for _, read in attempts),
     )
-    if single_attempt:
-        # Reserve part of the case budget for correction or the existing fallback.
-        attempts = (("gemini-3.5-flash-lite", min(CASE_INITIAL_BUDGET_SECONDS, primary_read)), attempts[1])
-    budget = CASE_ANALYSIS_BUDGET_SECONDS if single_attempt else sum(read for _, read in attempts)
+    budget = budget_seconds(settings, policy, default_budget)
     deadline = started + budget if deadline is None else min(deadline, started + budget)
     run = partial(_run_analysis, source, payload, attempts, deadline, case_preparation=single_attempt)
-    try:
-        # FastAPI runs these synchronous handlers in AnyIO workers. The app's
-        # event loop owns network cancellation through the request deadline.
-        result = from_thread.run(run)
-    except NoEventLoopError:
-        result = asyncio.run(run())
+    result = run_sync(run)
     return {**result, "analysis_content_hash": hashlib.sha256(html.encode("utf-8")).hexdigest()}
 
 
@@ -243,30 +238,30 @@ def _correction_payload(payload, stage, reason, exception, raw):
 
 
 async def _request(client, model, payload, timeout, budget, *, retry):
-    with measure_operation("gemini_retry") if retry else nullcontext():
-        with measure_operation("gemini_ai"):
-            async with asyncio.timeout(budget):
-                return await client.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    headers={"x-goog-api-key": settings.gemini_api_key},
-                    json=payload, timeout=timeout)
+    return await send_request(client, model, settings.gemini_api_key, payload, timeout, budget)
 
 
 async def _run_analysis(source, payload, models, deadline, *, case_preparation):
+    policy = "case_template_fields" if case_preparation else "template_fields"
+    with GeminiOperation(policy, settings, deadline, len(models) + 1) as gemini:
+        return await _analyze_fields(gemini, source, payload, models, deadline, case_preparation=case_preparation)
+
+
+async def _analyze_fields(gemini, source, payload, models, deadline, *, case_preparation):
     attempts = [(model, read, payload, set(), "initial" if index == 0 else "fallback")
                 for index, (model, read) in enumerate(models)]
     correction_used = False
     failure = (504, TIMEOUT_FAILURE)
+    case_budget = budget_seconds(settings, "case_template_fields", CASE_ANALYSIS_BUDGET_SECONDS)
+    fallback_reserve = min(CASE_FALLBACK_RESERVE_SECONDS, case_budget / 2)
     connect, write = (10.0, 15.0) if case_preparation else (15.0, 30.0)
     async with httpx.AsyncClient() as client:
-        attempt = 0
         provider_failures = 0
-        while attempts and time.monotonic() < deadline:
+        while attempts and gemini.can_attempt:
             model, read, current_payload, previous_keys, phase = attempts.pop(0)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            attempt += 1
             started_at = time.monotonic()
             stage = "provider_request"
             raw = None
@@ -275,7 +270,7 @@ async def _run_analysis(source, payload, models, deadline, *, case_preparation):
                 timeout = httpx.Timeout(connect=connect, read=read, write=write, pool=connect)
                 attempt_budget = min(read, remaining)
                 if case_preparation and phase in ("initial", "correction") and attempts:
-                    attempt_budget = min(attempt_budget, max(0.0, remaining - CASE_FALLBACK_RESERVE_SECONDS))
+                    attempt_budget = min(attempt_budget, max(0.0, remaining - fallback_reserve))
                     if attempt_budget <= 0:
                         continue
                 # Only case template field identification uses this override.
@@ -286,24 +281,29 @@ async def _run_analysis(source, payload, models, deadline, *, case_preparation):
                         **current_payload["generationConfig"],
                         "thinkingConfig": {"thinkingLevel": "minimal"},
                     }}
-                response = await _request(client, model, request_payload, timeout,
-                                          attempt_budget, retry=attempt > 1)
+                async def send(remaining):
+                    return await _request(client, model, request_payload, timeout, remaining,
+                                          retry=gemini.count > 1)
+
+                response = await gemini.request(
+                    client, model, request_payload, timeout, attempt_budget, send=send,
+                )
                 response.raise_for_status()
                 stage = "provider_response"
-                candidate = response.json()["candidates"][0]
-                if not isinstance(candidate, dict):
-                    raise TypeError("Invalid provider candidate.")
-                finish = candidate.get("finishReason")
-                if finish == "MAX_TOKENS":
+                data = response.json()
+                candidates = data.get("candidates") if isinstance(data, dict) else None
+                candidate = candidates[0] if isinstance(candidates, list) and candidates else None
+                if isinstance(candidate, dict) and candidate.get("finishReason") == "MAX_TOKENS":
                     stage = "json_plan"
                     raise ValueError("Provider truncated the field plan.")
-                if finish not in (None, "STOP"):
-                    raise ValueError("Provider did not complete the response.")
+                try:
+                    result_text = candidate_text(data)
+                except GeminiSafetyError:
+                    raise HTTPException(502, PROVIDER_FAILURE) from None
+                except ValueError:
+                    raise ValueError("Provider did not complete the response.") from None
                 stage = "json_plan"
-                content = candidate["content"]["parts"]
-                if not isinstance(content, list) or not all(isinstance(part, dict) for part in content):
-                    raise TypeError("Invalid provider content.")
-                raw = json.loads("".join(part.get("text", "") for part in content if not part.get("thought")))
+                raw = json.loads(result_text)
                 stage = "compile_plan"
                 with measure_operation("gemini_compile"):
                     result = compile_anchor_plan(source, raw, include_insertions=True)
@@ -312,15 +312,17 @@ async def _run_analysis(source, payload, models, deadline, *, case_preparation):
                         raise ValueError("Correction omitted a previously identified field.")
                 if time.monotonic() >= deadline:
                     raise TimeoutError
-                logger.info("Template analysis completed (model=%s, attempt=%s, phase=%s, elapsed_ms=%s)",
-                            model, attempt, phase, int((time.monotonic() - started_at) * 1000))
+                gemini.validated(model)
                 return result
+            except QuotaUnavailable:
+                if not gemini.quota:
+                    raise gemini.quota_error([item[0] for item in models]) from None
+                continue
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
                 reason = f"HTTP {status}"
                 transient = status in (408, 500, 502, 503, 504)
-                failure = ((429, "AI analysis is temporarily busy. Please try again later.") if status == 429 else
-                           (504, TIMEOUT_FAILURE) if status in (408, 504) else
+                failure = ((504, TIMEOUT_FAILURE) if status in (408, 504) else
                            (503 if status == 503 else 502, PROVIDER_FAILURE))
                 if not transient:
                     attempts.clear()
@@ -332,19 +334,18 @@ async def _run_analysis(source, payload, models, deadline, *, case_preparation):
                 plan_error = stage in ("json_plan", "compile_plan")
                 reason = (str(exc) if isinstance(exc, ValueError) and not isinstance(exc, ValidationError)
                           and str(exc) in VALIDATION_REASONS else type(exc).__name__)
-                if isinstance(exc, OffsetLocationError):
-                    logger.warning("Template insertion coordinates: %s", exc.location)
                 failure = (502, PLAN_FAILURE if plan_error else PROVIDER_FAILURE)
                 if plan_error and not correction_used:
+                    gemini.fallback_reason = "invalid_field_plan"
                     correction, keys = _correction_payload(payload, stage, reason, exc, raw)
                     correction_budget = CASE_CORRECTION_BUDGET_SECONDS if case_preparation else CORRECTION_BUDGET_SECONDS
-                    if not case_preparation or not attempts or deadline - time.monotonic() > CASE_FALLBACK_RESERVE_SECONDS + 1.0:
+                    if not case_preparation or not attempts or deadline - time.monotonic() > fallback_reserve + 1.0:
                         attempts.insert(0, (model, min(read, correction_budget), correction, keys, "correction"))
                     correction_used = True
                 transient = isinstance(exc, httpx.HTTPError)
             logger.warning("Template analysis attempt failed (model=%s, attempt=%s, phase=%s, stage=%s, "
-                           "reason=%s, elapsed_ms=%s)", model, attempt, phase, stage, reason,
-                           int((time.monotonic() - started_at) * 1000))
+                           "reason=%s, elapsed_ms=%s, request_id=%s)", model, gemini.count, phase, stage, reason,
+                           int((time.monotonic() - started_at) * 1000), gemini.request_id)
             if transient and attempts and not case_preparation:
                 delay = min(5.0, 2 ** min(provider_failures, 2) + random.uniform(0, 0.5))
                 provider_failures += 1
@@ -352,4 +353,6 @@ async def _run_analysis(source, payload, models, deadline, *, case_preparation):
                     await asyncio.sleep(delay)
                 else:
                     break
+    if all(model in gemini.unavailable for model, _ in models):
+        raise gemini.quota_error([model for model, _ in models])
     raise HTTPException(*failure)

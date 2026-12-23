@@ -56,7 +56,7 @@ EXTRA_METRICS = (
     "drive_file_search", "drive_http", "drive_download", "drive_upload",
     "content_checksum", "content_encoding", "content_decoding",
     "content_resolve", "content_hydrate", "content_staging", "content_backup",
-    "docx_parse", "docx_generate", "gemini_ai", "gemini_retry", "gemini_compile",
+    "docx_parse", "docx_generate", "gemini_ai", "gemini_retry", "gemini_compile", "gemini_quota",
     "document_serialization", "repository_content",
 )
 

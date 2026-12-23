@@ -37,7 +37,7 @@ def format_template_content(html: str, method="ai", *, db=None, user=None) -> tu
         logger.info("Reusable template formatting used local layout (category=unsupported_source_structure)")
         return html, True
     structured, formatted = DocumentFormattingService.format_transcript(
-        source, document_mode="format", template_improvement=True,
+        source, document_mode="format", template_improvement=True, operation="template_workspace_format",
     )
     formatted, local_fallback = DocumentFormattingService.render_template_layout(
         html, structured, formatted, {},

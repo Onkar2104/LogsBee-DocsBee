@@ -11,6 +11,14 @@ CONTEXT = {"document_type_id": "divorce-petition-draft"}
 SOURCE = "विवाह विच्छेदासाठी अर्ज\nअर्जदार: [नाव]\nदिनांक: 12/05/2025"
 
 
+
+def mock_provider(monkeypatch, post):
+    async def mocked_post(_client, *args, **kwargs):
+        return post(*args, **kwargs)
+
+    monkeypatch.setattr(service.httpx.AsyncClient, "post", mocked_post)
+
+
 def test_layout_plan_uses_original_text_not_provider_text():
     plan = {"layout": [
         {"index": 0, "role": "title"},
@@ -60,7 +68,7 @@ def test_provider_success_returns_classified_layout(monkeypatch):
     response = httpx.Response(200, request=httpx.Request("POST", "https://example.test"),
         json={"candidates": [{"content": {"parts": [{"text": json.dumps(plan)}]}}]})
     post = Mock(return_value=response)
-    monkeypatch.setattr(service.httpx, "post", post)
+    mock_provider(monkeypatch, post)
     structured, html = Formatter.format_transcript(SOURCE, legal_context=CONTEXT, template_improvement=True)
     assert not structured["formatting_fallback"]
     assert service.sanitize_editor_html(html)[1] == SOURCE
@@ -74,7 +82,7 @@ def test_template_improvement_without_legal_context_uses_layout_instructions(mon
         json={"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps(plan)}]}}],
               "usageMetadata": {"promptTokenCount": 40, "candidatesTokenCount": 10}})
     post = Mock(return_value=response)
-    monkeypatch.setattr(service.httpx, "post", post)
+    mock_provider(monkeypatch, post)
 
     structured, html = Formatter.format_transcript(SOURCE, template_improvement=True)
 
@@ -98,7 +106,7 @@ def test_provider_failure_uses_local_layout(monkeypatch, failure, with_legal_con
         post = Mock(return_value=httpx.Response(503, request=request))
     else:
         post = Mock(return_value=httpx.Response(200, request=request, json={}))
-    monkeypatch.setattr(service.httpx, "post", post)
+    mock_provider(monkeypatch, post)
     kwargs = {"legal_context": CONTEXT} if with_legal_context else {}
     structured, html = Formatter.format_transcript(SOURCE, template_improvement=True, **kwargs)
     assert structured["formatting_fallback"]

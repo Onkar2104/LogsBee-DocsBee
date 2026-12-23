@@ -101,12 +101,12 @@ def test_every_legal_document_type_passes_selected_outline_and_preserves_source(
                 }]
             }
 
-    def fake_post(url, **kwargs):
+    async def fake_post(_client, url, **kwargs):
         captured["url"] = url
         captured["payload"] = kwargs["json"]
         return SuccessResponse()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
     context = get_legal_context("IN", category_id, document_type_id)
     structured, formatted_html = DocumentFormattingService.format_transcript(

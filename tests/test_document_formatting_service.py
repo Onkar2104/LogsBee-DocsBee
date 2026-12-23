@@ -32,6 +32,16 @@ from fastapi import HTTPException
 from app.services.document_formatting_service import DocumentFormattingService, sanitize_editor_html
 
 
+
+def mock_provider(monkeypatch, post):
+    import httpx
+
+    async def mocked_post(_client, *args, **kwargs):
+        return post(*args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", mocked_post)
+
+
 def test_sanitizer_keeps_supported_formatting_and_removes_unsafe_markup():
     html, plain = sanitize_editor_html(
         '<h2>Meeting</h2><p><strong>मराठी</strong> text <script>alert(1)</script></p>'
@@ -97,7 +107,7 @@ def test_embedded_images_keep_their_original_position_after_formatting(monkeypat
                 ]
             })}]}}]}
 
-    monkeypatch.setattr(httpx, "post", lambda *_args, **_kwargs: FormattedResponse())
+    mock_provider(monkeypatch, lambda *_args, **_kwargs: FormattedResponse())
     _, formatted_html = DocumentFormattingService.format_transcript(source)
     restored = DocumentFormattingService.restore_embedded_images(formatted_html, images)
 
@@ -310,17 +320,17 @@ def test_formatting_maps_gemini_rate_limit_to_retryable_error(monkeypatch, caplo
                 }
             }
 
-    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: RateLimitedResponse())
-    with caplog.at_level(logging.WARNING, logger="app.services.document_formatting_service"):
+    mock_provider(monkeypatch, lambda *args, **kwargs: RateLimitedResponse())
+    with caplog.at_level(logging.INFO, logger="app.services.gemini_client"):
         with pytest.raises(HTTPException) as error:
             DocumentFormattingService.format_transcript("Meeting notes")
 
     assert error.value.status_code == 429
-    assert "Gemini rate limit received" in caplog.text
+    assert "gemini_attempt" in caplog.text
     assert "model=gemini-3.8-flash" in caplog.text
     assert "RESOURCE_EXHAUSTED" in caplog.text
     assert "Quota exceeded for this project." not in caplog.text
-    assert "retry_after=30" in caplog.text
+    assert "cooldown_seconds=30" in caplog.text
     assert "test-secret-api-key" not in caplog.text
     assert "message=" not in caplog.text
 
@@ -354,7 +364,7 @@ def test_formatting_retries_one_read_timeout_then_succeeds(monkeypatch):
             raise httpx.ReadTimeout("provider read timeout")
         return SuccessResponse()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     result, html = DocumentFormattingService.format_transcript("Meeting notes")
 
     assert calls["count"] == 2
@@ -394,7 +404,7 @@ def test_formatting_uses_stable_flash_fallback_after_primary_503(monkeypatch):
             return Response(503)
         return Response(200)
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     result, html = DocumentFormattingService.format_transcript("Meeting notes")
 
     assert len(calls) == 3
@@ -433,7 +443,7 @@ def test_formatting_retries_transient_gemini_503_then_succeeds(monkeypatch):
         calls["count"] += 1
         return Response(503 if calls["count"] < 3 else 200)
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     result, html = DocumentFormattingService.format_transcript("Meeting notes")
 
     assert calls["count"] == 3
@@ -455,7 +465,7 @@ def test_formatting_returns_retryable_503_after_transient_retries(monkeypatch):
         response = httpx.Response(503, request=request)
         return response
 
-    monkeypatch.setattr(httpx, "post", unavailable)
+    mock_provider(monkeypatch, unavailable)
     with pytest.raises(HTTPException) as error:
         DocumentFormattingService.format_transcript("Meeting notes")
 
@@ -494,7 +504,7 @@ def test_formatting_tries_last_resort_model_after_fallback_timeout(monkeypatch):
             raise httpx.ReadTimeout("fallback model timeout")
         return SuccessResponse()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     result, html = DocumentFormattingService.format_transcript("Meeting notes")
 
     assert len(calls) == 4
@@ -512,7 +522,7 @@ def test_formatting_handles_provider_timeout_without_exposing_source(monkeypatch
     def timeout(*args, **kwargs):
         raise httpx.TimeoutException("timeout")
 
-    monkeypatch.setattr(httpx, "post", timeout)
+    mock_provider(monkeypatch, timeout)
     with pytest.raises(HTTPException) as error:
         DocumentFormattingService.format_transcript("private transcript text")
     assert error.value.status_code == 502
@@ -534,7 +544,7 @@ def test_formatting_rejects_malformed_provider_response(monkeypatch):
         def json(self):
             return {"candidates": []}
 
-    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: InvalidResponse())
+    mock_provider(monkeypatch, lambda *args, **kwargs: InvalidResponse())
     with pytest.raises(HTTPException) as error:
         DocumentFormattingService.format_transcript("Meeting notes")
     assert error.value.status_code == 502
@@ -683,7 +693,7 @@ def test_gemini_primary_timeouts_attempt_fallback_model(monkeypatch):
             raise httpx.ReadTimeout("temporary primary timeout")
         return FormattedResponse()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     structured, html = DocumentFormattingService.format_transcript("Original text")
 
     assert len(calls) == 3
@@ -727,7 +737,7 @@ def test_gemini_primary_service_unavailable_retries_then_uses_fallback(monkeypat
         calls.append(url)
         return Response(503 if len(calls) <= 2 else 200)
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     structured, _ = DocumentFormattingService.format_transcript("Original text")
 
     assert len(calls) == 3
@@ -766,7 +776,7 @@ def test_legal_formatting_prompt_requires_selected_document_type_outline(monkeyp
         captured.update(kwargs["json"])
         return SuccessResponse()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     context = get_legal_context("IN", "family-matrimonial-law", "divorce-petition-draft")
     DocumentFormattingService.format_transcript("लग्नाची माहिती आणि घटस्फोटाची मागणी", legal_context=context)
 
@@ -816,7 +826,7 @@ def test_legal_formatting_prompt_preserves_all_source_details_and_separate_relie
         captured["payload"] = kwargs["json"]
         return SuccessResponse()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     context = get_legal_context("IN", "family-matrimonial-law", "divorce-petition-draft")
     DocumentFormattingService.format_transcript(source, legal_context=context)
 
@@ -1024,7 +1034,7 @@ def test_divorce_petition_prompt_targets_gemini_style_structure_without_legal_as
         captured["payload"] = kwargs["json"]
         return SuccessResponse()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     context = get_legal_context("IN", "family-matrimonial-law", "divorce-petition-draft")
     DocumentFormattingService.format_transcript(
         "राहुल शर्मा पुणे येथे राहतो.", legal_context=context
@@ -1109,7 +1119,7 @@ def test_legal_formatting_retries_once_when_model_changes_source_wording(monkeyp
         calls.append(kwargs["json"])
         return Response(outputs[len(calls) - 1])
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     context = get_legal_context("IN", "family-matrimonial-law", "divorce-petition-draft")
     structured, html = DocumentFormattingService.format_transcript(source, legal_context=context)
 
@@ -1149,7 +1159,7 @@ def test_legal_formatting_uses_verbatim_fallback_when_corrective_retry_fails(mon
         calls.append(True)
         return Response()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     context = get_legal_context("IN", "family-matrimonial-law", "divorce-petition-draft")
     structured, html = DocumentFormattingService.format_transcript(source, legal_context=context)
 
@@ -1187,6 +1197,9 @@ def test_gemini_fallback_timeout_preserves_primary_failure_classification(
         status_code = 503
         headers = {}
 
+        def json(self):
+            return {}
+
         def raise_for_status(self):
             raise httpx.HTTPStatusError(
                 "service unavailable",
@@ -1200,7 +1213,7 @@ def test_gemini_fallback_timeout_preserves_primary_failure_classification(
             return ServiceUnavailableResponse()
         raise httpx.ReadTimeout("provider timed out")
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
 
     with pytest.raises(HTTPException) as error:
         DocumentFormattingService.format_transcript("A short source document.")
@@ -1334,7 +1347,7 @@ def test_general_ai_drafting_rewrites_narration_and_tracks_all_source_segments(m
         captured["payload"] = kwargs["json"]
         return SuccessResponse()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    mock_provider(monkeypatch, fake_post)
     result, html = DocumentFormattingService.format_transcript(
         source,
         document_mode="draft",
@@ -1375,7 +1388,7 @@ def test_general_ai_drafting_rejects_output_that_drops_a_source_segment(monkeypa
                 ]
             })}]}}]}
 
-    monkeypatch.setattr(httpx, "post", lambda *_args, **_kwargs: InvalidResponse())
+    mock_provider(monkeypatch, lambda *_args, **_kwargs: InvalidResponse())
     result, _html = DocumentFormattingService.format_transcript(
         "First fact. Second fact.",
         document_mode="draft",

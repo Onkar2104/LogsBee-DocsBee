@@ -104,7 +104,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Server-Timing", "X-Request-ID"],
+    expose_headers=["Server-Timing", "X-Request-ID", "Retry-After"],
 )
 app.add_middleware(RequestIdMiddleware)
 

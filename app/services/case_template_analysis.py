@@ -1,11 +1,16 @@
 """Prepare reusable template fields in a dedicated request, never a case write."""
 from app.core.api_errors import CodedHTTPException, ErrorCode
+from app.core.config import settings
 import hashlib
+import logging
 import time
 from contextlib import contextmanager
+from threading import Lock
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 
 from app.models.client import utc_now
 from app.models.legal_template import LegalTemplate, LegalTemplateVersion
@@ -15,10 +20,16 @@ from app.services.client_service import ClientService
 from app.services.case_template_selection import CaseTemplateSelectionService
 from app.services.legal_case_template_catalog import resolve_case_template
 from app.services.legal_template_analysis import CASE_ANALYSIS_BUDGET_SECONDS, analyze_template
+from app.services.gemini_client import budget_seconds
 from app.services.legal_template_placeholders import extract_placeholders, validate_placeholders
 from app.services.template_content_storage import TemplateContentStorage
 from app.services.immediate_content_backup import enqueue
 from sqlalchemy import select
+
+logger = logging.getLogger(__name__)
+_legacy_analysis_lock = Lock()
+_legacy_analysis_active = set()
+_ANALYSIS_BUSY = "Template fields are being identified. Please retry shortly."
 
 
 class CaseTemplateAnalysis:
@@ -87,23 +98,48 @@ class CaseTemplateAnalysis:
     @staticmethod
     @contextmanager
     def _analysis_lock(db, version_id):
-        """Nonblocking cross-worker PostgreSQL lock, independent of row transactions."""
-        key = int.from_bytes(hashlib.sha256(
-            ("voicedocs:template-analysis:" + str(version_id)).encode()).digest()[:8],
-            "big", signed=True)
-        with db.get_bind().connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
-            acquired = connection.execute(text("SELECT pg_try_advisory_lock(:key)"),
-                                          {"key": key}).scalar_one()
-            if not acquired:
-                raise HTTPException(409, "Template fields are being identified. Please retry shortly.")
+        """Claim a durable lease and release the connection before analysis."""
+        engine = db.get_bind()
+        params = {"target": str(version_id), "token": uuid4()}
+        try:
+            with engine.begin() as connection:
+                acquired = connection.execute(text("""
+                    INSERT INTO gemini_call_state (scope, target, observed_at, lease_token, lease_until)
+                    VALUES ('case-template-analysis', :target, clock_timestamp(), :token,
+                            clock_timestamp() + interval '60 seconds')
+                    ON CONFLICT (scope, target) DO UPDATE SET lease_token = excluded.lease_token,
+                        lease_until = excluded.lease_until, observed_at = excluded.observed_at
+                    WHERE gemini_call_state.lease_until <= clock_timestamp()
+                    RETURNING lease_token
+                """), params).scalar_one_or_none()
+        except ProgrammingError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "42P01" or settings.gemini_quota_management_enabled:
+                raise
+            # During migration-first rollout, old local schemas still support
+            # preparation. Final writes retain their existing row-lock check.
+            with _legacy_analysis_lock:
+                if version_id in _legacy_analysis_active:
+                    raise HTTPException(409, _ANALYSIS_BUSY) from None
+                _legacy_analysis_active.add(version_id)
             try:
                 yield
             finally:
-                try:
-                    connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": key})
-                except Exception:
-                    connection.invalidate()
-                    raise
+                with _legacy_analysis_lock:
+                    _legacy_analysis_active.discard(version_id)
+            return
+        if not acquired:
+            raise HTTPException(409, _ANALYSIS_BUSY)
+        try:
+            yield
+        finally:
+            try:
+                with engine.begin() as connection:
+                    connection.execute(text("""
+                        DELETE FROM gemini_call_state WHERE scope = 'case-template-analysis'
+                            AND target = :target AND lease_token = :token
+                    """), params)
+            except SQLAlchemyError as exc:
+                logger.warning("case_template_lease_release_failed error_type=%s", type(exc).__name__)
 
     @classmethod
     def prepare(cls, db, user, client_id, data, method="ai"):
@@ -125,7 +161,9 @@ class CaseTemplateAnalysis:
     @classmethod
     def _prepare(cls, db, user, load, *, method="ai"):
         """Own transaction boundaries; never call from atomic case creation."""
-        deadline = time.monotonic() + CASE_ANALYSIS_BUDGET_SECONDS
+        deadline = time.monotonic() + budget_seconds(
+            settings, "case_template_fields", CASE_ANALYSIS_BUDGET_SECONDS,
+        )
         try:
             template, version = load()
             template_id, version_id = template.id, version.id

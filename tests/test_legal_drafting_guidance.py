@@ -90,11 +90,11 @@ def test_cheque_notice_drafting_prompt_is_used_and_preserves_rewritten_segments(
                 ]
             }, ensure_ascii=False)}]}}]}
 
-    def fake_post(_url, **kwargs):
+    async def fake_post(_client, _url, **kwargs):
         captured["payload"] = kwargs["json"]
         return Response()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     context = get_legal_context("IN", "banking-finance", "cheque-dishonour-notice")
     structured, html = DocumentFormattingService.format_transcript(
         source, legal_context=context, drafting_mode=True

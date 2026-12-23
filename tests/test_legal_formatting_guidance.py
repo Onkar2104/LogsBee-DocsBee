@@ -162,11 +162,11 @@ def test_format_transcript_uses_structured_family_fallback_after_retry_fails(
                 }]
             }
 
-    def fake_post(_url, **_kwargs):
+    async def fake_post(_client, _url, **_kwargs):
         calls.append(True)
         return InvalidResponse()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     context = get_legal_context("IN", category_id, document_type_id)
 
     structured, html = DocumentFormattingService.format_transcript(

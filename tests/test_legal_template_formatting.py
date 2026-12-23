@@ -16,7 +16,9 @@ def test_format_preserves_multilingual_wording(monkeypatch, label):
     provider = Mock(return_value=({"blocks": [{"type": "paragraph", "text": label}]}, formatted))
     monkeypatch.setattr(DocumentFormattingService, "format_transcript", provider)
     assert format_template_content(f"<p>{label}</p>", "ai") == (formatted, False)
-    provider.assert_called_once_with(label, document_mode="format", template_improvement=True)
+    provider.assert_called_once_with(
+        label, document_mode="format", template_improvement=True, operation="template_workspace_format",
+    )
 
 
 @pytest.mark.parametrize("html", ["<p></p>", "<script>bad</script>", "<p>{{client.full_name}}</p>"])

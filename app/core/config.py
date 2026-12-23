@@ -1,11 +1,17 @@
 from functools import lru_cache
+import re
 
+from pydantic import Field, model_validator
 from pydantic_settings import SettingsConfigDict
 
 from app.core.env_paths import resolve_env_files
 
 
 from app.core.email_delivery_settings import EmailDeliverySettings
+
+FLASH_MODELS = "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite"
+LEGAL_MODELS = "gemini-3.8-flash,gemini-3.6-flash"
+FIELD_MODELS = "gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.8-flash"
 
 
 class Settings(EmailDeliverySettings):
@@ -21,10 +27,45 @@ class Settings(EmailDeliverySettings):
     performance_timing_enabled: bool = False
     cors_origins: str
 
-    # Server-side document formatting (Gemini free-tier model only)
-    gemini_api_key: str = ""
+    # Server-side Gemini operations
+    gemini_api_key: str = Field(default="", repr=False)
     document_ai_timeout_seconds: float = 180.0
     document_ai_fallback_timeout_seconds: float = 60.0
+    gemini_quota_management_enabled: bool = False
+    gemini_quota_project_id: str = ""
+    gemini_temporary_cooldown_seconds: float = Field(default=60, gt=0, le=3600)
+    gemini_unknown_cooldown_seconds: float = Field(default=30, gt=0, le=3600)
+    gemini_max_attempts: int = Field(default=5, ge=1, le=5)
+    gemini_case_draft_models: str = FLASH_MODELS
+    gemini_document_format_models: str = FLASH_MODELS
+    gemini_legal_draft_models: str = LEGAL_MODELS
+    gemini_template_format_models: str = FLASH_MODELS
+    gemini_template_fields_models: str = FIELD_MODELS
+    gemini_case_template_fields_models: str = "gemini-3.5-flash-lite,gemini-3.6-flash"
+    gemini_template_translation_models: str = "gemini-3.8-flash"
+    # Zero derives the total from the existing per-attempt settings.
+    gemini_case_draft_budget_seconds: float = Field(default=0, ge=0, le=730)
+    gemini_document_format_budget_seconds: float = Field(default=0, ge=0, le=730)
+    gemini_legal_draft_budget_seconds: float = Field(default=0, ge=0, le=730)
+    gemini_template_format_budget_seconds: float = Field(default=0, ge=0, le=730)
+    gemini_template_workspace_format_budget_seconds: float = Field(default=170, gt=0, le=170)
+    gemini_template_fields_budget_seconds: float = Field(default=0, ge=0, le=300)
+    gemini_case_template_fields_budget_seconds: float = Field(default=30, gt=0, le=30)
+    gemini_template_translation_budget_seconds: float = Field(default=60, gt=0, le=60)
+
+    @model_validator(mode="after")
+    def validate_gemini(self):
+        if self.gemini_quota_management_enabled and not re.fullmatch(
+            r"[a-z0-9][a-z0-9-]{0,62}", self.gemini_quota_project_id
+        ):
+            raise ValueError("Set GEMINI_QUOTA_PROJECT_ID to the Google project ID or number when enabling shared state.")
+        for operation in ("case_draft", "document_format", "legal_draft", "template_format",
+                          "template_fields", "case_template_fields", "template_translation"):
+            allowed = LEGAL_MODELS if operation == "legal_draft" else FLASH_MODELS
+            models = getattr(self, f"gemini_{operation}_models").split(",")
+            if any(model.strip() not in allowed.split(",") for model in models):
+                raise ValueError(f"GEMINI_{operation.upper()}_MODELS contains an unsupported model.")
+        return self
 
     voicedocs_reminder_service_token: str = ""
     cron_enabled: bool = False

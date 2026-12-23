@@ -81,8 +81,9 @@ def format_case_draft(client_id: uuid.UUID, data: CaseDraftFormatRequest,
     CaseService.require_active(client)
     safe_html, _ = sanitize_editor_html(data.content)
     source, images = DocumentFormattingService.prepare_source_with_image_placeholders(safe_html)
+    db.rollback()
     structured, html = DocumentFormattingService.format_transcript(
-        source, drafting_mode=False, document_mode="format", document_title=data.title,
+        source, drafting_mode=False, document_mode="format", document_title=data.title, operation="case_draft",
     )
     if structured.get("formatting_fallback"):
         raise HTTPException(422, "AI could not produce a safe formatting result. Original draft retained.")
@@ -95,7 +96,7 @@ def format_case_draft(client_id: uuid.UUID, data: CaseDraftFormatRequest,
 @router.post(
     "/clients/{client_id}/cases/template-prepare",
     responses=api_responses(
-        401, 403, 404, 409, 410, 422, 500, 502, 503, 504,
+        401, 403, 404, 409, 410, 422, 429, 500, 502, 503, 504,
         success=contracts.TemplatePrepared,
     ),
 )
@@ -383,7 +384,7 @@ class CaseDocumentCreated(BaseModel):
 @router.post(
     "/cases/{case_id}/supporting-documents/prepare",
     responses=api_responses(
-        401, 403, 404, 409, 410, 422, 500, 502, 503, 504,
+        401, 403, 404, 409, 410, 422, 429, 500, 502, 503, 504,
         success=contracts.TemplatePrepared,
     ),
 )

@@ -148,7 +148,7 @@ def legal_draft_preflight(
 @router.post(
     "/{document_id}/format",
     responses=api_responses(
-        401, 403, 404, 409, 410, 422, 500, 502, 503, 504,
+        401, 403, 404, 409, 410, 422, 429, 500, 502, 503, 504,
         success=contracts.FormatResult,
     ),
 )
@@ -222,12 +222,13 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         logger.info("AI formatting rejected before provider call (reason=unsupported_source_structure)")
         raise HTTPException(422, "This document contains a layout that AI improvement cannot safely process yet. Original content retained.")
     else:
+        db.rollback()
         structured, html = DocumentFormattingService.format_transcript(
             source,
             legal_context=legal_context,
             drafting_mode=drafting_mode,
             document_mode=document_mode,
-            document_title=document.title,
+            document_title=source_identity[1],
             additional_legal_details=clean_legal_draft_details,
             template_improvement=template_improvement,
         )

@@ -293,7 +293,7 @@ def languages(template_id: UUID, db: Session = Depends(get_db),
     "/{template_id}/translate",
     response_model=TemplateVersionResponse,
     status_code=201,
-    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503),
+    responses=api_responses(401, 403, 404, 409, 410, 422, 429, 500, 502, 503, 504),
 )
 def translate(template_id: UUID, data: TemplateTranslationRequest, db: Session = Depends(get_db),
               user: LogsbeeUserContext = Depends(get_current_user)):
@@ -313,7 +313,7 @@ def save_workspace(template_id: UUID, data: TemplateWorkspaceSave,
 @router.post(
     "/{template_id}/format",
     response_model=TemplateFormatResponse,
-    responses=api_responses(401, 403, 404, 409, 410, 422, 500, 502, 503, 504),
+    responses=api_responses(401, 403, 404, 409, 410, 422, 429, 500, 502, 503, 504),
 )
 def format_template(template_id: UUID, data: TemplateFormatRequest,
                     db: Session = Depends(get_db), user: LogsbeeUserContext = Depends(get_current_user)):
