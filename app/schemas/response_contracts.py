@@ -555,6 +555,7 @@ class ReminderSettings(BaseModel):
     external_delivery_ready: bool
 
 class ConsentState(BaseModel):
+    default_enabled: bool = False
     channel: str
     recipient: str | None
     granted: bool

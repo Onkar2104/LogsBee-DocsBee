@@ -721,7 +721,7 @@ def record_client_consent(client_id: UUID,data: ConsentRequest,db: Session=Depen
     client,actor = consent_client(db,user,client_id,True)
     recipient = registered_recipient(client,data.channel)
     if not data.evidence.strip():
-        raise HTTPException(422,"Record the source of the client's consent or withdrawal.")
+        raise HTTPException(422,"Record the reason for the reminder preference change.")
     if data.granted and (client.is_archived or not recipient or recipient!=data.recipient):
         raise HTTPException(409,"Confirm the current registered contact of an active client.")
     db.add(ReminderConsent(account_id=client.account_id,client_id=client.id,actor_id=actor,channel=data.channel,granted=data.granted,recipient=recipient,evidence=data.evidence.strip(),created_at=datetime.now(timezone.utc)))
@@ -783,7 +783,7 @@ def preview_email_reminder(data: ManualReminderRequest, db: Session=Depends(get_
         raise HTTPException(404,"Client not found.")
     state = consent_state(db,client,"email")
     if not state["granted"] or state["recipient"]!=str(data.recipient):
-        raise HTTPException(409,"Current client email consent is required.")
+        raise HTTPException(409,"Email reminders must be enabled for the current registered email.")
     today = datetime.now(timezone(timedelta(hours=5,minutes=30))).date()
     stage = "overdue" if row["due_date"]<today else "today" if row["due_date"]==today else "upcoming"
     message = build_payment_reminder(row["due_date"],row["outstanding"],stage,user.account.name)
@@ -799,7 +799,7 @@ class ReminderEmailAttemptResponse(BaseModel):
 @router.post(
     "/payments/reminders/email",
     response_model=ReminderEmailAttemptResponse,
-    summary="Submit a consented payment reminder email",
+    summary="Submit a payment reminder email",
     description="Acceptance means the configured transport accepted the reminder for delivery.",
     responses=api_responses(401, 403, 404, 409, 422, 500, 502, 503),
 )
@@ -830,7 +830,7 @@ def deliver_manual_reminder(data,db,user,channel):
     client = db.query(Client).filter_by(account_id=account_id,id=row["client_id"]).populate_existing().with_for_update().one()
     state = consent_state(db,client,channel)
     if not state["granted"] or state["recipient"]!=str(data.recipient):
-        raise HTTPException(409,"Current client channel consent is required.")
+        raise HTTPException(409,"Reminders must be enabled for the current registered contact.")
     today = datetime.now(timezone(timedelta(hours=5,minutes=30))).date()
     key = f'{channel}:{data.kind}:{data.obligation_id}:{row["due_date"]}:{today}'
     existing = db.query(ReminderDelivery).filter_by(account_id=account_id,event_key=key).first()
@@ -922,11 +922,26 @@ def add_expense_category(data: ExpenseCategoryCreate, db: Session = Depends(get_
     if not name:
         raise HTTPException(422, "Enter a category name.")
     normalized = name.casefold()
-    if any(" ".join(value.split()).casefold() == normalized for value in expense_category_names(db, account_id)):
-        raise HTTPException(409, "This category already exists.")
-    stmt = pg_insert(ExpenseCategory).values(account_id=account_id, normalized_name=normalized, name=name).on_conflict_do_nothing()
-    if db.execute(stmt).rowcount != 1:
-        db.rollback()
-        raise HTTPException(409, "This category already exists.")
+    existing = next((value for value in expense_category_names(db, account_id)
+                     if " ".join(value.split()).casefold() == normalized), None)
+    if existing is not None:
+        return existing
+    stmt = (
+        pg_insert(ExpenseCategory)
+        .values(account_id=account_id, normalized_name=normalized, name=name)
+        .on_conflict_do_nothing(index_elements=["account_id", "normalized_name"])
+        .returning(ExpenseCategory.name)
+    )
+    created_name = db.execute(stmt).scalar_one_or_none()
+    if created_name is None:
+        # A concurrent request may have created the same category.
+        existing = db.query(ExpenseCategory.name).filter_by(
+            account_id=account_id, normalized_name=normalized
+        ).scalar()
+        if existing is None:
+            db.rollback()
+            raise HTTPException(409, "Category creation conflicted. Please retry.")
+        db.commit()
+        return existing
     db.commit()
-    return name
+    return created_name

@@ -31,7 +31,7 @@ def candidates(db, account_id):
 
 def eligible_event(db, account_id, row, channel, prefs, state, now):
     # Only today's event or yesterday's missed event. Never backfill older events.
-    for day in scheduled_events(row["due_date"], prefs.day_offsets, prefs.send_time, now, state["recorded_at"], prefs.updated_at):
+    for day in scheduled_events(row["due_date"], prefs.day_offsets, prefs.send_time, now, state["effective_at"], prefs.updated_at):
         prefix = f'{channel}:{row["kind"]}:{row["id"]}:{row["due_date"]}:'
         keys = [prefix+day.isoformat(),prefix+now.date().isoformat()]
         if db.query(ReminderDelivery.id).filter(ReminderDelivery.account_id==account_id,ReminderDelivery.event_key.in_(keys)).first():
@@ -77,7 +77,7 @@ def process(account_id, candidate, channel):
             or current.strftime("%H:%M") < prefs.send_time
             or (event_day-row["due_date"]).days not in prefs.day_offsets
             or prefs.updated_at > datetime.fromisoformat(f"{event_day.isoformat()}T{prefs.send_time}").replace(tzinfo=IST)
-            or not state["recorded_at"] or state["recorded_at"] > datetime.fromisoformat(f"{event_day.isoformat()}T{prefs.send_time}").replace(tzinfo=IST)
+            or not state["effective_at"] or state["effective_at"] > datetime.fromisoformat(f"{event_day.isoformat()}T{prefs.send_time}").replace(tzinfo=IST)
             or key != f'{channel}:{row["kind"]}:{row["id"]}:{row["due_date"]}:{current.date()}'):
             attempt.status="cancelled"
         else:
