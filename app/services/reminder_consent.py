@@ -19,4 +19,10 @@ def latest_consent(db, client, channel):
 def consent_state(db, client, channel):
     row = latest_consent(db,client,channel)
     recipient = registered_recipient(client,channel)
-    return {"channel":channel,"recipient":recipient,"granted":bool(row and row.granted and recipient and row.recipient==recipient and not client.is_archived),"recorded_at":row.created_at if row else None,"contact_changed":bool(row and row.granted and row.recipient!=recipient)}
+    default_enabled = channel == "email" and row is None and bool(recipient) and not client.is_archived
+    granted = default_enabled or bool(row and row.granted and recipient and row.recipient == recipient and not client.is_archived)
+    return {"channel": channel, "recipient": recipient, "granted": granted,
+            "recorded_at": row.created_at if row else None,
+            "effective_at": row.created_at if row else client.created_at if default_enabled else None,
+            "default_enabled": default_enabled,
+            "contact_changed": bool(row and row.granted and row.recipient != recipient)}
