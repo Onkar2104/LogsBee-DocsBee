@@ -235,12 +235,15 @@ class FeeAdjustmentCreate(BaseModel):
     fee_agreement_id: UUID
     request_key: str = Field(min_length=1, max_length=100)
     amount: Decimal = Field(max_digits=14, decimal_places=2)
+    percentage: bool = False
     reason: str = Field(min_length=3, max_length=2000)
 
     @model_validator(mode="after")
     def nonzero(self):
         if self.amount == 0:
             raise ValueError("Adjustment cannot be zero.")
+        if self.percentage and self.amount < -100:
+            raise ValueError("Percentage discount cannot exceed 100%.")
         return self
 
 @router.post(
