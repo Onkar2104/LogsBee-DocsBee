@@ -922,11 +922,26 @@ def add_expense_category(data: ExpenseCategoryCreate, db: Session = Depends(get_
     if not name:
         raise HTTPException(422, "Enter a category name.")
     normalized = name.casefold()
-    if any(" ".join(value.split()).casefold() == normalized for value in expense_category_names(db, account_id)):
-        raise HTTPException(409, "This category already exists.")
-    stmt = pg_insert(ExpenseCategory).values(account_id=account_id, normalized_name=normalized, name=name).on_conflict_do_nothing()
-    if db.execute(stmt).rowcount != 1:
-        db.rollback()
-        raise HTTPException(409, "This category already exists.")
+    existing = next((value for value in expense_category_names(db, account_id)
+                     if " ".join(value.split()).casefold() == normalized), None)
+    if existing is not None:
+        return existing
+    stmt = (
+        pg_insert(ExpenseCategory)
+        .values(account_id=account_id, normalized_name=normalized, name=name)
+        .on_conflict_do_nothing(index_elements=["account_id", "normalized_name"])
+        .returning(ExpenseCategory.name)
+    )
+    created_name = db.execute(stmt).scalar_one_or_none()
+    if created_name is None:
+        # A concurrent request may have created the same category.
+        existing = db.query(ExpenseCategory.name).filter_by(
+            account_id=account_id, normalized_name=normalized
+        ).scalar()
+        if existing is None:
+            db.rollback()
+            raise HTTPException(409, "Category creation conflicted. Please retry.")
+        db.commit()
+        return existing
     db.commit()
-    return name
+    return created_name
