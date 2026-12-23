@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, ForeignKeyConstraint, UniqueConstraint, CheckConstraint
+from sqlalchemy import Column, Numeric, String, Text, ForeignKeyConstraint, UniqueConstraint, CheckConstraint
 from app.models.payment import Base, uid, account, ref, money, created
 
 class PaymentAdjustment(Base):
@@ -10,6 +10,8 @@ class PaymentAdjustment(Base):
     actor_id = ref()
     request_key = Column(String(100), nullable=False)
     amount = money()
+    percentage_value = Column(Numeric(14, 2), nullable=True)
+    percentage_base = Column(Numeric(14, 2), nullable=True)
     reason = Column(Text, nullable=False)
     created_at = created()
     __table_args__ = (
