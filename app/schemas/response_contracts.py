@@ -445,6 +445,8 @@ class FeeAdjusted(BaseModel):
 class FeeAdjustment(BaseModel):
     id: UUID
     amount: Money
+    percentage_value: str | None = None
+    percentage_base: Money | None = None
     reason: str
     actor_id: UUID
     created_at: datetime

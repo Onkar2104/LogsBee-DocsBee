@@ -235,12 +235,15 @@ class FeeAdjustmentCreate(BaseModel):
     fee_agreement_id: UUID
     request_key: str = Field(min_length=1, max_length=100)
     amount: Decimal = Field(max_digits=14, decimal_places=2)
+    percentage: bool = False
     reason: str = Field(min_length=3, max_length=2000)
 
     @model_validator(mode="after")
     def nonzero(self):
         if self.amount == 0:
             raise ValueError("Adjustment cannot be zero.")
+        if self.percentage and self.amount < -100:
+            raise ValueError("Percentage discount cannot exceed 100%.")
         return self
 
 @router.post(
@@ -273,7 +276,7 @@ def adjustment_history(fee_agreement_id: UUID, page: int = Query(1, ge=1), db: S
         raise HTTPException(404,"Fee not found.")
     q = db.query(PaymentAdjustment).filter_by(account_id=account_id,client_id=fee.client_id,fee_agreement_id=fee.id)
     rows = q.order_by(PaymentAdjustment.created_at.desc(),PaymentAdjustment.id.desc()).offset((page-1)*10).limit(11).all()
-    return {"items":[{"id":x.id,"amount":str(x.amount),"reason":x.reason,"actor_id":x.actor_id,"created_at":x.created_at} for x in rows[:10]],"pagination":{"page":page,"has_next":len(rows)>10}}
+    return {"items":[{"id":x.id,"amount":str(x.amount),"percentage_value":str(x.percentage_value) if x.percentage_value is not None else None,"percentage_base":str(x.percentage_base) if x.percentage_base is not None else None,"reason":x.reason,"actor_id":x.actor_id,"created_at":x.created_at} for x in rows[:10]],"pagination":{"page":page,"has_next":len(rows)>10}}
 
 @router.get(
     "/payments/targets",

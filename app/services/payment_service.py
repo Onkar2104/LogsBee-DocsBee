@@ -256,6 +256,19 @@ class PaymentService:
             raise HTTPException(409, "Credit request conflicts with an existing record.") from exc
         return {"transaction_id":tx.id,"allocated_amount":str(amount),"remaining_credit":str(tx.amount-allocated-amount)}
 
+    @staticmethod
+    def calculate_adjustment(previous_total, amount, percentage=False):
+        from decimal import ROUND_HALF_UP
+        if not amount.is_finite() or amount == ZERO:
+            raise HTTPException(422, "Adjustment must be finite and nonzero.")
+        if percentage:
+            if amount < -100:
+                raise HTTPException(422, "Percentage discount cannot exceed 100%.")
+            amount = (previous_total * amount / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if amount == ZERO:
+                raise HTTPException(422, "Percentage adjustment rounds to zero.")
+        return amount
+
     @classmethod
     def adjust_fee(cls, db, user, data):
         account_id, actor = PaymentAccessService.require_admin(user)
@@ -281,7 +294,9 @@ class PaymentService:
         hearing_charges = ZERO
         if fee.payment_schedule == "hearing_additional":
             hearing_charges = db.query(func.coalesce(func.sum(PaymentInstallment.amount),0)).filter_by(account_id=account_id,client_id=fee.client_id,fee_agreement_id=fee.id,trigger_type="hearing_additional").scalar()
-        new_total = fee.agreed_amount + adjusted + hearing_charges + data.amount
+        previous_total = fee.agreed_amount + adjusted + hearing_charges
+        amount = cls.calculate_adjustment(previous_total, data.amount, getattr(data, "percentage", False))
+        new_total = previous_total + amount
         if new_total < paid or new_total > Decimal("999999999999.99"):
             raise HTTPException(422, "Adjusted fee is outside permitted balance.")
         previous_total = fee.agreed_amount + adjusted + hearing_charges
@@ -335,10 +350,10 @@ class PaymentService:
                     editable.append(installment)
             if not editable:
                 raise HTTPException(409,"No unpaid future installment is available for amendment.")
-            if data.amount > ZERO:
-                editable[-1].amount += data.amount
+            if amount > ZERO:
+                editable[-1].amount += amount
             else:
-                remaining = -data.amount
+                remaining = -amount
                 # Keep every row positive; removing scheduled rows requires a
                 # separate cancellation workflow.
                 capacity = sum((x.amount-Decimal("0.01") for x in editable),ZERO)
@@ -350,7 +365,7 @@ class PaymentService:
                     remaining -= reduction
                     if remaining == ZERO:
                         break
-        row = PaymentAdjustment(account_id=account_id, client_id=fee.client_id, actor_id=actor, **data.model_dump())
+        row = PaymentAdjustment(account_id=account_id, client_id=fee.client_id, actor_id=actor, percentage_value=data.amount if getattr(data, "percentage", False) else None, percentage_base=previous_total if getattr(data, "percentage", False) else None, **{**data.model_dump(exclude={"percentage"}), "amount": amount})
         db.add(row)
         try:
             db.commit()
