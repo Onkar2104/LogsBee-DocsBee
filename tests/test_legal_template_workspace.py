@@ -177,6 +177,31 @@ def test_revision_copies_source_without_mutating_active_version(monkeypatch):
     db.commit.assert_not_called()
 
 
+def test_revision_from_cached_insert_only_analysis_can_prepare_fresh_fields(monkeypatch):
+    template = SimpleNamespace(id=uuid4(), deleted_at=None, status="published", template_scope="custom", created_by=uuid4())
+    monkeypatch.setattr(Repository, "get_managed", Mock(return_value=template))
+    original = "<p>Full Name: __________</p>"
+    compiled = "<p>Full Name: __________ {{client.full_name}}</p>"
+    source = draft(activated_at=object(), analysis_status="completed",
+                   original_content_html=original, content_html=compiled,
+                   analysis_content_hash=hashlib.sha256(original.encode()).hexdigest(),
+                   analyzed_at=object(), field_schema={"schema_version": 1, "fields": [
+                       {"key": "client.full_name", "label": "Full Name", "field_type": "text"},
+                   ]})
+    before = vars(source).copy()
+    db = Mock()
+    db.scalar.side_effect = [source, None, 4]
+
+    revision = LegalTemplateWorkspace.create_revision(db, None, template.id, source.id)
+
+    assert revision.id != source.id
+    assert revision.content_html == original
+    assert revision.analysis_status == "pending"
+    assert revision.analysis_content_hash is None
+    assert revision.activated_at is None
+    assert vars(source) == before
+
+
 def test_revision_reuses_source_drive_reference_for_unchanged_content(monkeypatch):
     owner = uuid4()
     template = SimpleNamespace(id=uuid4(), deleted_at=None, status="published", template_scope="custom", created_by=owner)

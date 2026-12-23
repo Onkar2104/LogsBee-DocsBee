@@ -12,7 +12,9 @@ from fastapi.testclient import TestClient
 
 from app.core.performance import PerformanceMiddleware
 from app.services import legal_template_analysis as analysis
-from app.services.legal_template_analysis_validation import compile_analysis, compile_anchor_analysis
+from app.services.legal_template_analysis_validation import (
+    SourceReferences, compile_analysis, compile_anchor_analysis, parse_source,
+)
 from app.services.legal_template_rendering import render_template
 
 
@@ -41,6 +43,20 @@ def anchor_plan(label, key="client.full_name", **kwargs):
     data = plan(label, key, **kwargs)
     data["insertions"] = [{"node": 0, "anchor": label, "key": key}]
     return data
+
+
+def reference_plan(payload, *fields):
+    source = json.loads(payload["contents"][0]["parts"][0]["text"])
+    return {"source": source["source"], "fields": list(fields)}
+
+
+def reference_field(*refs, key="client.full_name", label="Name", field_type="text"):
+    return {"key": key, "label": label, "field_type": field_type, "required": True,
+            "sensitive": False, "refs": list(refs)}
+
+
+def ref_at(html, node, offset):
+    return SourceReferences(parse_source(html)).locations.index((node, offset))
 
 
 @pytest.mark.parametrize("label,name", [
@@ -110,7 +126,7 @@ def test_mocked_ai_success(monkeypatch):
     monkeypatch.setattr(analysis, "settings", SimpleNamespace(gemini_api_key="test", document_ai_timeout_seconds=180, document_ai_fallback_timeout_seconds=60))
     def post(url, **kwargs):
         return httpx.Response(200, request=httpx.Request("POST", url), json={
-            "candidates": [{"content": {"parts": [{"text": json.dumps(anchor_plan("Name:"))}]}}]})
+            "candidates": [{"content": {"parts": [{"text": json.dumps(reference_plan(kwargs["json"], reference_field(0)))}]}}]})
     mock_provider(monkeypatch, post)
     result = analysis.analyze_template("<p>Name:</p>", "en")
     assert "{{client.full_name}}" in result["content_html"]
@@ -163,7 +179,7 @@ def test_ai_fallback_success(monkeypatch, failures):
         if len(calls) <= failures:
             return httpx.Response(503, request=request)
         return httpx.Response(200, request=request, json={
-            "candidates": [{"content": {"parts": [{"text": json.dumps(anchor_plan("Name:"))}]}}]})
+            "candidates": [{"content": {"parts": [{"text": json.dumps(reference_plan(kwargs["json"], reference_field(0)))}]}}]})
     mock_provider(monkeypatch, post)
     result = analysis.analyze_template("<p>Name:</p>", "en")
     assert "{{client.full_name}}" in result["content_html"]
@@ -283,7 +299,7 @@ def test_configured_timeouts_and_timeout_fallback(monkeypatch):
         if len(timeouts) == 2:
             return httpx.Response(503, request=httpx.Request("POST", url))
         return httpx.Response(200, request=httpx.Request("POST", url), json={
-            "candidates": [{"content": {"parts": [{"text": json.dumps(anchor_plan("Name:"))}]}}]})
+            "candidates": [{"content": {"parts": [{"text": json.dumps(reference_plan(kwargs["json"], reference_field(0)))}]}}]})
 
     mock_provider(monkeypatch, post)
     result = analysis.analyze_template("<p>Name:</p>", "en")
@@ -297,18 +313,18 @@ def test_configured_timeouts_and_timeout_fallback(monkeypatch):
 
 @pytest.mark.parametrize("invalid_json,stage,reason", [
     (True, "json_plan", "JSONDecodeError"),
-    (False, "compile_plan", "Invalid anchor reference."),
+    (False, "compile_plan", "Unknown source reference."),
 ])
 def test_ai_failure_diagnostics_do_not_expose_source(monkeypatch, caplog, invalid_json, stage, reason):
     monkeypatch.setattr(analysis, "settings", SimpleNamespace(
         gemini_api_key="secret-test-key", document_ai_timeout_seconds=90,
         document_ai_fallback_timeout_seconds=25))
-    data = anchor_plan("Confidential label:")
-    data["insertions"][0]["node"] = 99
-    raw = "private-invalid-json" if invalid_json else json.dumps(data)
-    mock_provider(monkeypatch, lambda url, **kw:
-        httpx.Response(200, request=httpx.Request("POST", url), json={
-            "candidates": [{"content": {"parts": [{"text": raw}]}}]}))
+    def post(url, **kwargs):
+        data = reference_plan(kwargs["json"], reference_field(99, label="Confidential label"))
+        raw = "private-invalid-json" if invalid_json else json.dumps(data)
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "candidates": [{"content": {"parts": [{"text": raw}]}}]})
+    mock_provider(monkeypatch, post)
     with pytest.raises(HTTPException) as exc:
         analysis.analyze_template("<p>Confidential label:</p>", "en", single_attempt=True)
     assert exc.value.status_code == 502
@@ -444,23 +460,26 @@ def case_settings(monkeypatch):
         gemini_api_key="test", document_ai_timeout_seconds=180, document_ai_fallback_timeout_seconds=60))
 
 
-def test_invalid_anchor_gets_one_targeted_same_model_correction(monkeypatch):
+def test_unknown_reference_gets_one_targeted_same_model_correction(monkeypatch):
     case_settings(monkeypatch)
     calls = []
-    invalid = anchor_plan("Name:", "details.respondent_full_name")
-    invalid["insertions"][0]["node"] = 99
-    fixed = anchor_plan("Petitioner Name: ___ Respondent Name:", "details.respondent_full_name")
+    html = "<p>Petitioner Name: ___ Respondent Name: ___</p>"
+    key = "details.respondent_full_name"
+
     def post(url, **kwargs):
         calls.append((url, kwargs["json"]))
-        return model_plan(url, invalid if len(calls) == 1 else fixed)
+        ref = 99 if len(calls) == 1 else ref_at(html, 0, len("Petitioner Name: ___ Respondent Name: ___"))
+        return model_plan(url, reference_plan(kwargs["json"], reference_field(ref, key=key)))
+
     mock_provider(monkeypatch, post)
-    result = analysis.analyze_template("<p>Petitioner Name: ___ Respondent Name: ___</p>", "en",
-                                       single_attempt=True)
+    result = analysis.analyze_template(html, "en", single_attempt=True)
     assert len(calls) == 2 and calls[0][0] == calls[1][0]
     feedback = json.loads(calls[1][1]["contents"][0]["parts"][-1]["text"])
     assert feedback["stage"] == "compile_plan"
-    assert feedback["reason"] == "Invalid anchor reference."
-    assert feedback["previous_plan"] == invalid
+    assert feedback["reason"] == "Unknown source reference."
+    assert feedback["retain_keys"] == [key]
+    assert feedback["location"]["field_index"] == feedback["location"]["ref_index"] == 0
+    assert "previous_plan" not in feedback
     assert "Respondent Name: {{details.respondent_full_name}}" in result["content_html"]
 
 
@@ -469,7 +488,7 @@ def test_provider_truncation_cannot_save_a_partial_anchor_plan(monkeypatch, capl
     calls = []
     def post(url, **kwargs):
         calls.append(url)
-        content = {"parts": [{"text": json.dumps(anchor_plan("Name:"))}]}
+        content = {"parts": [{"text": json.dumps(reference_plan(kwargs["json"], reference_field(0)))}]}
         return httpx.Response(200, request=httpx.Request("POST", url), json={
             "candidates": [{"content": content, "finishReason": "MAX_TOKENS"}]})
     mock_provider(monkeypatch, post)
@@ -480,24 +499,12 @@ def test_provider_truncation_cannot_save_a_partial_anchor_plan(monkeypatch, capl
     assert "reason=Provider truncated the field plan." in caplog.text
 
 
-def test_partial_blank_gets_targeted_anchor_feedback(monkeypatch):
-    case_settings(monkeypatch)
-    calls = []
-    key = "details.petition_year"
-    def post(url, **kwargs):
-        calls.append(url)
-        if len(calls) == 1:
-            invalid = anchor_plan("Petition year", key, field_type="integer")
-            invalid["insertions"][0]["anchor"] = "Case of 20"
-            return model_plan(url, invalid)
-        feedback = json.loads(kwargs["json"]["contents"][0]["parts"][-1]["text"])
-        assert feedback["reason"] == "Anchor ends before the full blank marker."
-        assert "exact source anchors" in feedback["hint"]
-        return model_plan(url, anchor_plan("Case of 20__", key, field_type="integer"))
-    mock_provider(monkeypatch, post)
-    assert analysis.analyze_template("<p>Case of 20__ at the court.</p>", "en", single_attempt=True)[
-        "content_html"] == "<p>Case of 20__ {{details.petition_year}} at the court.</p>"
-    assert len(calls) == 2 and calls[0] == calls[1]
+def test_partial_blank_boundary_is_not_offered_to_provider():
+    html = "<p>Case of 20__ at the court.</p>"
+    refs = SourceReferences(parse_source(html))
+    assert (0, len("Case of 20")) not in refs.locations
+    assert (0, len("Case of 20_")) not in refs.locations
+    assert (0, len("Case of 20__")) in refs.locations
 
 
 def test_correction_cannot_omit_fields_and_only_one_correction_is_attempted(monkeypatch, caplog):
@@ -505,10 +512,9 @@ def test_correction_cannot_omit_fields_and_only_one_correction_is_attempted(monk
     calls = []
     def post(url, **kwargs):
         calls.append(url)
-        invalid = anchor_plan("Name:")
-        invalid["insertions"][0]["node"] = 99
-        empty = {"field_schema": {"schema_version": 1, "fields": []}, "insertions": []}
-        return model_plan(url, empty if len(calls) == 2 else invalid)
+
+        fields = [] if len(calls) == 2 else [reference_field(99)]
+        return model_plan(url, reference_plan(kwargs["json"], *fields))
     mock_provider(monkeypatch, post)
     with pytest.raises(HTTPException) as exc:
         analysis.analyze_template("<p>Name: ___ Name: ___</p>", "en", single_attempt=True)
@@ -541,10 +547,8 @@ def test_server_timing_counts_provider_retries_and_compilation(monkeypatch):
     async def post(self, url, **kwargs):
         calls.append(url)
         await asyncio.sleep(0.01)
-        data = anchor_plan("Name: ___ Name:")
-        if len(calls) == 1:
-            data["insertions"][0]["node"] = 99
-        return model_plan(url, data)
+        ref = 99 if len(calls) == 1 else ref_at("<p>Name: ___ Name: ___</p>", 0, len("Name: ___ Name: ___"))
+        return model_plan(url, reference_plan(kwargs["json"], reference_field(ref)))
     monkeypatch.setattr(analysis.httpx.AsyncClient, "post", post)
     app = FastAPI()
     app.add_middleware(PerformanceMiddleware)
@@ -564,72 +568,50 @@ def test_server_timing_counts_provider_retries_and_compilation(monkeypatch):
     assert durations["gemini_compile"] > 0
 
 
-def test_ai_contract_uses_anchors_and_distinct_party_locations(monkeypatch):
+def test_ai_contract_uses_source_references_and_distinct_party_locations(monkeypatch):
     case_settings(monkeypatch)
     html = "<p>Petitioner Name: ___ Respondent Name: ___</p>"
-    data = anchor_plan("Petitioner Name:")
-    data["field_schema"]["fields"].append({
-        "key": "details.respondent_full_name", "label": "Respondent name", "field_type": "text"})
-    data["insertions"].append({"node": 0, "anchor": "Respondent Name:",
-                               "key": "details.respondent_full_name"})
+    petitioner = ref_at(html, 0, len("Petitioner Name: ___"))
+    respondent = ref_at(html, 0, len("Petitioner Name: ___ Respondent Name: ___"))
+
     def post(url, **kwargs):
-        schema = kwargs["json"]["generationConfig"]["responseSchema"]["properties"]["insertions"]["items"]
-        assert schema["required"] == ["node", "anchor", "key"]
-        assert "offset" not in schema["properties"]
-        return model_plan(url, data)
+        schema = kwargs["json"]["generationConfig"]["responseSchema"]
+        assert schema["required"] == ["source", "fields"]
+        field = schema["properties"]["fields"]["items"]
+        assert field["required"] == ["key", "label", "field_type", "required", "sensitive", "refs"]
+        assert field["properties"]["refs"]["items"] == {"type": "INTEGER"}
+        return model_plan(url, reference_plan(kwargs["json"], reference_field(petitioner),
+                          reference_field(respondent, key="details.respondent_full_name")))
     mock_provider(monkeypatch, post)
     result = analysis.analyze_template(html, "en", single_attempt=True)
     assert "Petitioner Name: {{client.full_name}}" in result["content_html"]
     assert "Respondent Name: {{details.respondent_full_name}}" in result["content_html"]
 
 
-def test_ai_collision_feedback_identifies_both_offsets_without_relocation(monkeypatch):
+def test_ai_collision_feedback_identifies_both_fields_without_relocation(monkeypatch):
     case_settings(monkeypatch)
     html = "<p>Petitioner Name: ___ Respondent Name: ___</p>"
-    data = anchor_plan("Petitioner Name:")
-    data["field_schema"]["fields"].append({
-        "key": "details.respondent_full_name", "label": "Respondent name", "field_type": "text"})
-    data["insertions"].append({"node": 0, "anchor": "Petitioner Name:",
-                               "key": "details.respondent_full_name"})
+    petitioner = ref_at(html, 0, len("Petitioner Name: ___"))
+    respondent = ref_at(html, 0, len("Petitioner Name: ___ Respondent Name: ___"))
     calls = []
+
     def post(url, **kwargs):
         calls.append(url)
-        if len(calls) == 1:
-            return model_plan(url, data)
-        feedback = json.loads(kwargs["json"]["contents"][0]["parts"][-1]["text"])
-        assert feedback["reason"] == "Overlapping insertion locations."
-        assert feedback["location"] == {
-            "insertion_index": 1, "previous_insertion_index": 0, "node": 0,
-            "offset": 16, "previous_offset": 16, "resolved_offset": 16}
-        data["insertions"][1]["anchor"] = "Respondent Name:"
-        return model_plan(url, data)
+        if len(calls) == 2:
+            feedback = json.loads(kwargs["json"]["contents"][0]["parts"][-1]["text"])
+            assert feedback["reason"] == "Conflicting source reference."
+            assert feedback["location"] == {
+                "field_index": 1, "ref_index": 0, "reference": petitioner, "previous_field_index": 0,
+            }
+        ref = petitioner if len(calls) == 1 else respondent
+        return model_plan(url, reference_plan(kwargs["json"], reference_field(petitioner),
+                          reference_field(ref, key="details.respondent_full_name")))
+
     mock_provider(monkeypatch, post)
     result = analysis.analyze_template(html, "en", single_attempt=True)
     assert len(calls) == 2
     assert "Petitioner Name: {{client.full_name}}" in result["content_html"]
     assert "Respondent Name: {{details.respondent_full_name}}" in result["content_html"]
-
-
-def test_ai_interior_offset_is_rejected_instead_of_moving_to_node_end(monkeypatch):
-    case_settings(monkeypatch)
-    html = "<p>Petitioner Name: ___ Respondent Name: ___</p>"
-    data = anchor_plan("Petitioner Name:")
-    data["insertions"][0]["anchor"] = "Pe"
-    calls = []
-    def post(url, **kwargs):
-        calls.append(url)
-        if len(calls) == 1:
-            return model_plan(url, data)
-        feedback = json.loads(kwargs["json"]["contents"][0]["parts"][-1]["text"])
-        assert feedback["reason"] == "Anchor does not end at a safe boundary."
-        assert feedback["location"]["insertion_index"] == 0
-        data["insertions"][0]["anchor"] = "Petitioner Name:"
-        return model_plan(url, data)
-    mock_provider(monkeypatch, post)
-    result = analysis.analyze_template(html, "en", single_attempt=True)
-    assert len(calls) == 2
-    assert "Petitioner Name: {{client.full_name}}" in result["content_html"]
-    assert result["content_html"].endswith("Respondent Name: ___</p>")
 
 
 def test_case_attempt_budgets_reserve_fallback(monkeypatch):
@@ -638,8 +620,8 @@ def test_case_attempt_budgets_reserve_fallback(monkeypatch):
 
     async def request(client, model, payload, timeout, budget, *, retry):
         calls.append((model, budget))
-        data = anchor_plan("Missing:" if len(calls) < 3 else "Name:")
-        return model_plan("https://example.com", data)
+        ref = 99 if len(calls) < 3 else 0
+        return model_plan("https://example.com", reference_plan(payload, reference_field(ref)))
 
     monkeypatch.setattr(analysis, "_request", request)
     result = analysis.analyze_template("<p>Name:</p>", "en", single_attempt=True)
@@ -660,7 +642,7 @@ def test_thinking_override_is_scoped_to_case_fallback(monkeypatch, case_preparat
         calls.append((model, payload["generationConfig"]))
         if len(calls) == 1:
             return httpx.Response(503, request=httpx.Request("POST", "https://example.com"))
-        return model_plan("https://example.com", anchor_plan("Name:"))
+        return model_plan("https://example.com", reference_plan(payload, reference_field(0)))
 
     monkeypatch.setattr(analysis, "_request", request)
     result = analysis.analyze_template("<p>Name:</p>", "en", single_attempt=case_preparation)

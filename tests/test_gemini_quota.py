@@ -1,4 +1,5 @@
 import asyncio
+from hashlib import sha256
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 import json
@@ -232,10 +233,10 @@ def test_budget_cancels_streaming_or_slow_provider_before_fallback(monkeypatch, 
 
 
 def test_field_identification_lite_first_after_quota_and_case_thinking(monkeypatch, quota_store):
-    fields = {"schema_version": 1, "fields": [
-        {"key": "client.full_name", "field_type": "text", "label": "Full name", "required": True}
+    plan = {"source": sha256(b"<p>Name:</p>").hexdigest(), "fields": [
+        {"key": "client.full_name", "field_type": "text", "label": "Full name",
+         "required": True, "sensitive": False, "refs": [0]}
     ]}
-    plan = {"field_schema": fields, "insertions": [{"node": 0, "anchor": "Name:", "key": "client.full_name"}]}
     calls = mock_provider(monkeypatch, quota_response(), structured_result(plan))
     result = analyze_template("<p>Name:</p>", "en", single_attempt=True)
     assert "{{client.full_name}}" in result["content_html"]

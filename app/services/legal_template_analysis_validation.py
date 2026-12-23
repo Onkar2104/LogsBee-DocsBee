@@ -1,10 +1,14 @@
 """Compile AI-proposed insertions without accepting AI-generated HTML."""
+from bisect import bisect_right
+from hashlib import sha256
 from html import unescape
 from html.parser import HTMLParser
+from itertools import accumulate
 import re
+from typing import Literal
 import unicodedata
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from app.schemas.legal_template_fields import TemplateFieldSchema
 from app.services.legal_template_placeholders import extract_placeholders, validate_placeholders, safe_start_tag
@@ -149,7 +153,7 @@ class OffsetLocationError(ValueError):
         self.location = location
 
 
-def _compile_analysis(source, raw_plan, *, include_insertions, strict_ai_offsets=False):
+def _compile_analysis(source, raw_plan, *, include_insertions, strict_ai_offsets=False, referenced_blanks=None):
     plan = AnalysisPlan.model_validate(raw_plan)
     normalized = {}
     for field in plan.field_schema.fields:
@@ -187,7 +191,7 @@ def _compile_analysis(source, raw_plan, *, include_insertions, strict_ai_offsets
             offset = original_offset
             # Historical terminal-colon adjustment only. Never relocate an
             # ambiguous interior offset to the end of a different label.
-            if node[offset:].strip() in (":", "："):
+            if referenced_blanks is None and node[offset:].strip() in (":", "："):
                 offset = len(node.rstrip())
             if (0 < offset < len(node) and _is_word_character(node[offset - 1])
                     and _is_word_character(node[offset])):
@@ -227,10 +231,19 @@ def _compile_analysis(source, raw_plan, *, include_insertions, strict_ai_offsets
                    for start, end in ranges):
                 raise ValueError("Insertion overlaps a blank replacement range.")
     replacements = []
+    referenced_blanks = referenced_blanks or {}
     for node, items in edits.items():
         value = source.nodes[node]
         for item in sorted(items, key=lambda x: x.remove_start if x.remove_start is not None else x.offset,
                            reverse=True):
+            spans = referenced_blanks.get((node, item.offset))
+            if spans:
+                # The placeholder takes the place and formatting of the first
+                # underscore. Later spans consume text only, leaving tags intact.
+                start, end = spans[0]
+                replacements.append((start, end, "{{" + item.key + "}}"))
+                replacements.extend((start, end, "") for start, end in spans[1:])
+                continue
             if item.remove_start is not None:
                 value = value[:item.remove_start] + value[item.remove_end:]
                 replacements.append((source.raw_offset(node, item.remove_start),
@@ -245,6 +258,8 @@ def _compile_analysis(source, raw_plan, *, include_insertions, strict_ai_offsets
     cursor = 0
     # At a shared boundary, insert the placeholder before consuming a removed blank.
     for start, end, replacement in sorted(replacements):
+        if start < cursor:
+            raise ValueError("Insertion overlaps a blank replacement range.")
         rendered.extend((source.html[cursor:start], replacement))
         cursor = end
     rendered.append(source.html[cursor:])
@@ -339,3 +354,156 @@ def compile_anchor_plan(source, raw_plan, *, include_insertions=False):
         "field_schema": plan.field_schema.model_dump(mode="json"),
         "insertions": insertions,
     }, include_insertions=include_insertions)
+
+
+_INLINE_TAGS = {"strong", "em", "u", "s"}
+_JOINERS = {"\u200c", "\u200d"}
+_UNDERSCORE_RUN = re.compile(r"_+")
+
+
+def _underscore_blanks(text):
+    """Find underscore runs, including a blank after a literal numeric prefix."""
+    for match in _UNDERSCORE_RUN.finditer(text):
+        prefix = match.start()
+        while prefix and text[prefix - 1].isdecimal():
+            prefix -= 1
+        if prefix and _is_word_character(text[prefix - 1]):
+            continue
+        yield match.end(), match.start()
+
+
+def _reference_offsets(text, blanks):
+    """Offer exact lexical boundaries in a contiguous run of visible text."""
+    for index, left in enumerate(text, 1):
+        if left.isspace() or left in _JOINERS:
+            continue
+        if index < len(text):
+            right = text[index]
+            if (right in _JOINERS or unicodedata.category(right).startswith("M")
+                    or 0x1F3FB <= ord(right) <= 0x1F3FF
+                    or (0x1F1E6 <= ord(left) <= 0x1F1FF and 0x1F1E6 <= ord(right) <= 0x1F1FF)
+                    or (_is_word_character(left) and _is_word_character(right))
+                    or left == right and right in ".…"):
+                continue
+            following = index
+            while following < len(text) and text[following].isspace():
+                following += 1
+            if index not in blanks and following < len(text) and text[following] in ":：_":
+                continue
+        yield index
+
+
+class SourceReferences:
+    """The exact parsed snapshot and its structural insertion locations."""
+
+    def __init__(self, source):
+        self.source = source
+        self.digest = sha256(source.html.encode("utf-8")).hexdigest()
+        self.locations = []
+        self.blank_ranges = {}
+        self.fragments = [[] for _ in source.nodes]
+        run = []
+        for part in source.parts:
+            if isinstance(part, int):
+                run.append(part)
+            elif part.strip("</>") not in _INLINE_TAGS:
+                self._add_text_run(run)
+                run.clear()
+        self._add_text_run(run)
+
+    def _add_text_run(self, nodes):
+        if not nodes:
+            return
+        text_run = "".join(self.source.nodes[node] for node in nodes)
+        blanks = dict(_underscore_blanks(text_run))
+        node_starts = [0, *accumulate(len(self.source.nodes[node]) for node in nodes)]
+        offsets = iter(_reference_offsets(text_run, blanks))
+        boundary = next(offsets, None)
+        start = 0
+        for index, node in enumerate(nodes):
+            text = self.source.nodes[node]
+            end = start + len(text)
+            consumed = 0
+            parts = self.fragments[node]
+            while boundary is not None and boundary <= end:
+                offset = boundary - start
+                if self.source.source_offsets[node][offset] is not None:
+                    parts.extend((text[consumed:offset], len(self.locations)))
+                    location = (node, offset)
+                    self.locations.append(location)
+                    if boundary in blanks:
+                        spans = self._blank_spans(nodes, node_starts, blanks[boundary], boundary, index)
+                        if spans:
+                            self.blank_ranges[location] = spans
+                    consumed = offset
+                boundary = next(offsets, None)
+            if consumed < len(text):
+                parts.append(text[consumed:])
+            start = end
+
+    def _blank_spans(self, nodes, starts, start, end, last):
+        """Translate a visible blank into raw text spans across inline tags."""
+        first = bisect_right(starts, start) - 1
+        spans = []
+        for index in range(first, last + 1):
+            span_start = max(start, starts[index])
+            span_end = min(end, starts[index + 1])
+            if span_start < span_end:
+                offsets = self.source.source_offsets[nodes[index]]
+                raw_start, raw_end = offsets[span_start - starts[index]], offsets[span_end - starts[index]]
+                if raw_start is None or raw_end is None:
+                    return ()
+                spans.append((raw_start, raw_end))
+        return spans
+
+    def prompt_content(self):
+        return [self.fragments[part] if isinstance(part, int) else part for part in self.source.parts]
+
+
+class ReferencedField(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(min_length=1, max_length=150)
+    label: str = Field(min_length=1, max_length=200)
+    field_type: Literal["text", "textarea", "date", "integer", "decimal", "boolean", "address"]
+    required: StrictBool
+    sensitive: StrictBool
+    refs: list[StrictInt] = Field(min_length=1, max_length=1000)
+
+
+class ReferencePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: str = Field(pattern=r"^[a-f0-9]{64}$")
+    fields: list[ReferencedField] = Field(max_length=200)
+
+
+class ReferencePlanError(ValueError):
+    def __init__(self, reason, **location):
+        super().__init__(reason)
+        self.location = location
+
+
+def compile_reference_plan(references, raw_plan, *, include_insertions=False):
+    plan = ReferencePlan.model_validate(raw_plan)
+    if plan.source != references.digest:
+        raise ReferencePlanError("Source version does not match.")
+    if sum(len(field.refs) for field in plan.fields) > 1000:
+        raise ReferencePlanError("Too many source references.")
+    insertions = []
+    claimed = {}
+    for field_index, field in enumerate(plan.fields):
+        for ref_index, reference in enumerate(field.refs):
+            location = {"field_index": field_index, "ref_index": ref_index}
+            if not 0 <= reference < len(references.locations):
+                raise ReferencePlanError("Unknown source reference.", **location,
+                                         reference_count=len(references.locations))
+            if reference in claimed:
+                previous = claimed[reference]
+                reason = "Duplicate source reference." if previous == field_index else "Conflicting source reference."
+                raise ReferencePlanError(reason, **location, reference=reference, previous_field_index=previous)
+            claimed[reference] = field_index
+            node, offset = references.locations[reference]
+            insertions.append({"node": node, "offset": offset, "key": field.key})
+    return _compile_analysis(references.source, {
+        "field_schema": {"schema_version": 1, "fields": [field.model_dump(exclude={"refs"}) for field in plan.fields]},
+        "insertions": insertions,
+    }, include_insertions=include_insertions, strict_ai_offsets=True, referenced_blanks=references.blank_ranges)
