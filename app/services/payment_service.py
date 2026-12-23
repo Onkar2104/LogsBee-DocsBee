@@ -359,7 +359,7 @@ class PaymentService:
                     remaining -= reduction
                     if remaining == ZERO:
                         break
-        row = PaymentAdjustment(account_id=account_id, client_id=fee.client_id, actor_id=actor, **{**data.model_dump(exclude={"percentage"}), "amount": amount})
+        row = PaymentAdjustment(account_id=account_id, client_id=fee.client_id, actor_id=actor, percentage_value=data.amount if getattr(data, "percentage", False) else None, percentage_base=previous_total if getattr(data, "percentage", False) else None, **{**data.model_dump(exclude={"percentage"}), "amount": amount})
         db.add(row)
         try:
             db.commit()
