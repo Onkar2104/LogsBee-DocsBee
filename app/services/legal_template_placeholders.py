@@ -6,6 +6,9 @@ from html.parser import HTMLParser
 from app.schemas.legal_template_fields import TemplateFieldSchema
 
 TOKEN = re.compile(r"\{\{([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)\}\}")
+EACH_OPEN = re.compile(r"\{\{#each (details\.[a-z][a-z0-9_]*)\}\}")
+ITEM_TOKEN = re.compile(r"\{\{item\.([a-z][a-z0-9_]*)\}\}")
+EACH_CLOSE = "{{/each}}"
 
 
 def safe_start_tag(tag, attrs):
@@ -41,6 +44,8 @@ class _PlaceholderParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.keys = []
         self.stack = []
+        self.repeaters = []
+        self.item_keys = set()
 
     def handle_starttag(self, tag, attrs):
         safe_start_tag(tag, attrs)
@@ -57,9 +62,35 @@ class _PlaceholderParser(HTMLParser):
         self.stack.pop()
 
     def handle_data(self, data):
-        self.keys.extend(TOKEN.findall(data))
-        remaining = TOKEN.sub("", data)
-        if "{" in remaining or "}" in remaining:
+        position = 0
+        pattern = re.compile(r"\{\{#each details\.[a-z][a-z0-9_]*\}\}|\{\{/each\}\}|\{\{item\.[a-z][a-z0-9_]*\}\}|\{\{[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\}\}")
+        for match in pattern.finditer(data):
+            self._check_literal(data[position:match.start()])
+            token = match.group(0)
+            opening = EACH_OPEN.fullmatch(token)
+            item = ITEM_TOKEN.fullmatch(token)
+            if opening:
+                if self.repeaters:
+                    raise ValueError("Nested repeatable sections are not supported")
+                self.repeaters.append(opening.group(1))
+            elif token == EACH_CLOSE:
+                if not self.repeaters:
+                    raise ValueError("Unmatched repeatable section end")
+                self.repeaters.pop()
+            elif item:
+                if not self.repeaters:
+                    raise ValueError("Repeater item token outside repeatable section")
+                self.item_keys.add(item.group(1))
+            else:
+                if self.repeaters:
+                    raise ValueError("Only item tokens are allowed inside repeatable sections")
+                self.keys.extend(TOKEN.findall(token))
+            position = match.end()
+        self._check_literal(data[position:])
+
+    @staticmethod
+    def _check_literal(value):
+        if "{" in value or "}" in value:
             raise ValueError("Malformed or unsupported placeholder")
 
     def handle_comment(self, data):
@@ -84,6 +115,8 @@ def extract_placeholders(content_html: str) -> list[str]:
     parser.close()
     if parser.stack:
         raise ValueError("Unbalanced template HTML")
+    if parser.repeaters:
+        raise ValueError("Unclosed repeatable section")
     return list(dict.fromkeys(parser.keys))
 
 
@@ -91,10 +124,21 @@ def validate_placeholders(content_html: str, field_schema: dict) -> list[str]:
     schema = TemplateFieldSchema.model_validate(field_schema)
     keys = extract_placeholders(content_html)
     declared = {field.key for field in schema.fields}
+    repeater_fields = {field.key: field for field in schema.fields if field.field_type == "repeater"}
+    parser = _PlaceholderParser()
+    parser.feed(content_html)
+    parser.close()
+    used_repeaters = set(re.findall(r"\{\{#each (details\.[a-z][a-z0-9_]*)\}\}", content_html))
+    for repeater_key in used_repeaters:
+        if repeater_key not in repeater_fields:
+            raise ValueError("Unknown repeatable section")
+        allowed_items = {item.key for item in repeater_fields[repeater_key].item_fields}
+        if parser.item_keys - allowed_items:
+            raise ValueError("Undeclared repeater item fields")
     unknown = set(keys) - declared
     unused = declared - set(keys)
     if unknown:
         raise ValueError("Undeclared placeholders: " + ", ".join(sorted(unknown)))
-    if unused:
-        raise ValueError("Unused field definitions: " + ", ".join(sorted(unused)))
+    if unused - used_repeaters:
+        raise ValueError("Unused field definitions: " + ", ".join(sorted(unused - used_repeaters)))
     return keys
