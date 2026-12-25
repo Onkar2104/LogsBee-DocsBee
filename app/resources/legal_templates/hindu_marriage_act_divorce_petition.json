@@ -1,0 +1,554 @@
+{
+  "schema_version": 1,
+  "name": "Hindu Marriage Act – Divorce Petition (Section 13(1)(ia) / 13(1)(ib))",
+  "template_key": "family-matrimonial-law:hindu-marriage-act-divorce-petition:primary",
+  "template_scope": "system",
+  "template_kind": "primary",
+  "jurisdiction": "IN",
+  "legal_category": "family-matrimonial-law",
+  "case_type": "divorce-petition-draft",
+  "document_type": "divorce-petition-draft",
+  "language_code": "en",
+  "version_number": 1,
+  "status": "draft",
+  "review_status": "draft",
+  "content_html": "<h1 style=\"text-align: center\">IN THE COURT OF THE PRINCIPAL JUDGE, FAMILY COURT AT {{details.city_district}}</h1>\n<p style=\"text-align: center\"><strong>Petition No. {{case.case_number}} of {{details.petition_year}}</strong></p>\n<h2>IN THE MATTER OF:</h2>\n<p><strong>{{client.full_name}}</strong><br>S/o / D/o {{details.petitioner_father_name}}<br>Aged about {{details.petitioner_age}} years<br>Occupation: {{client.occupation}}<br>Residing at: {{client.address}}</p>\n<p style=\"text-align: right\"><strong>... PETITIONER</strong></p>\n<p style=\"text-align: center\"><strong>VERSUS</strong></p>\n<p><strong>{{details.respondent_full_name}}</strong><br>S/o / D/o {{details.respondent_father_name}}<br>Aged about {{details.respondent_age}} years<br>Occupation: {{details.respondent_occupation}}<br>Residing at: {{details.respondent_address}}</p>\n<p style=\"text-align: right\"><strong>... RESPONDENT</strong></p>\n<h2 style=\"text-align: center\">PETITION FOR DISSOLUTION OF MARRIAGE BY A DECREE OF DIVORCE UNDER SECTION {{details.divorce_grounds}} OF THE HINDU MARRIAGE ACT, 1955</h2>\n<h3>MOST RESPECTFULLY SHOWETH:</h3>\n<p style=\"text-align: justify\"><strong>1. Marriage Details:</strong> That the marriage between the Petitioner and the Respondent was solemnized on {{details.marriage_date}} at {{details.marriage_place}} in accordance with Hindu rites and ceremonies. The said marriage was {{details.registration_status}}{{#each details.registration_details}} on {{item.date}} at {{item.place}}{{/each}}. A copy of the Marriage Certificate and wedding photographs are annexed herewith as Annexure-A.</p>\n<p style=\"text-align: justify\"><strong>2. Status Prior to Marriage:</strong> That the status and place of residence of the parties to the marriage before the marriage and at the time of filing this petition were as follows:</p>\n<table><thead><tr><th scope=\"col\">Party</th><th scope=\"col\">Status Before Marriage</th><th scope=\"col\">Age</th><th scope=\"col\">Place of Residence (Before Marriage)</th><th scope=\"col\">Place of Residence (Present)</th></tr></thead>\n<tbody><tr><th scope=\"row\">Petitioner</th><td>{{details.petitioner_prior_status}}</td><td>{{details.petitioner_age}}</td><td>{{details.petitioner_prior_residence}}</td><td>{{client.address}}</td></tr>\n<tr><th scope=\"row\">Respondent</th><td>{{details.respondent_prior_status}}</td><td>{{details.respondent_age}}</td><td>{{details.respondent_prior_residence}}</td><td>{{details.respondent_address}}</td></tr></tbody></table>\n<p style=\"text-align: justify\"><strong>3. Matrimonial Home:</strong> That after the solemnization of the marriage, the Petitioner and the Respondent lived and cohabited together as husband and wife at {{details.matrimonial_home_address}}.</p>\n<p><strong>4. Children:</strong> <em>(Choose the applicable option)</em> {{details.has_children}}</p>\n<p>That out of the said wedlock, {{details.number_of_children}} child(ren) were born:</p>\n{{#each details.children_details}}<p>Name: {{item.name}}, Date of Birth: {{item.dob}}, currently residing with the {{item.residing_with}}.</p>{{/each}}\n<p><em>(OR)</em> That no child was born out of the said wedlock.</p>\n<p><strong>5. Facts Constituting Grounds for Divorce:</strong> <em>(State the specific incidents chronologically, objectively, and with approximate dates/locations. Below is a standard framework for Cruelty and Desertion.)</em></p>\n<blockquote>\n<p>a. That since the inception of the marriage, the Petitioner made every sincere effort to adjust, fulfill all matrimonial obligations, and maintain harmony in the household.</p>\n<p>b. That despite the Petitioner's efforts, the Respondent's behavior gradually became {{details.cruelty_behaviour}}. On {{details.first_cruelty_date}}, at {{details.first_cruelty_place}}, the Respondent {{details.first_cruelty_incident}}.</p>\n<p>c. {{#each details.cruelty_incidents}}That on {{item.date}}, {{item.description}}.<br>{{/each}}</p>\n<p>d. <em>(If claiming desertion)</em> That on {{details.desertion_date}}, the Respondent voluntarily and without any reasonable cause or the consent of the Petitioner left the matrimonial home, taking along their personal belongings. Since then, the parties have been living separately for a continuous period of more than two years immediately preceding the presentation of this petition.</p>\n<p>e. That several attempts at reconciliation were made by the Petitioner, family members, and well-wishers on {{details.reconciliation_attempts}}, all of which proved futile due to the adamant attitude of the Respondent.</p>\n</blockquote>\n<p style=\"text-align: justify\"><strong>6. Irretrievable Breakdown:</strong> That due to the continuous acts of {{details.breakdown_conduct}} by the Respondent, the marriage between the parties has broken down completely, and it has become impossible for the Petitioner to live with the Respondent without risking their mental and physical well-being.</p>\n<p style=\"text-align: justify\"><strong>7. No Collusion or Condonation:</strong> That the Petitioner has not in any manner been accessory to, connived at, or condoned the acts complained of herein. Further, this petition is not being presented in collusion with the Respondent.</p>\n<p style=\"text-align: justify\"><strong>8. No Improper Delay:</strong> That there has not been any unnecessary or improper delay in instituting the present proceedings.</p>\n<p style=\"text-align: justify\"><strong>9. Prior Litigation:</strong> That there has been no previous proceeding between the parties regarding the marriage or any relief in relation thereto in any Court of law <em>(or, if any exist, specify case number, court, and status)</em>. {{details.prior_litigation_details}}</p>\n<p style=\"text-align: justify\"><strong>10. Jurisdiction:</strong> That the marriage was solemnized at {{details.jurisdiction_marriage_place}} / the parties last resided together at {{details.jurisdiction_last_residence}} / the Petitioner currently resides at {{details.jurisdiction_current_residence}}, which falls within the territorial jurisdiction of this Hon'ble Court. Therefore, this Hon'ble Court has the jurisdiction to try and adjudicate the present petition under Section 19 of the Hindu Marriage Act, 1955.</p>\n<p style=\"text-align: justify\"><strong>11. Court Fee:</strong> That the prescribed court fee of Rs. {{details.court_fee_amount}} has been paid on this petition.</p>\n<h2 style=\"text-align: center\">PRAYER</h2>\n<p>In light of the facts and circumstances stated above, it is most respectfully prayed that this Hon'ble Court may be pleased to:</p>\n<blockquote>\n<p>a. Pass a decree of divorce under Section {{details.divorce_grounds}} of the Hindu Marriage Act, 1955, thereby dissolving the marriage solemnized between the Petitioner and the Respondent on {{details.marriage_date}};</p>\n<p>b. <em>(Optional)</em> Grant {{details.optional_relief}} to the Petitioner as deemed fit;</p>\n<p>c. Award the costs of the present proceedings in favor of the Petitioner; and</p>\n<p>d. Pass any other order(s) or relief(s) as this Hon'ble Court may deem fit and proper in the interest of justice.</p>\n</blockquote>\n<p><strong>PLACE:</strong> {{details.filing_place}}<br><strong>DATE:</strong> {{case.filing_date}}</p>\n<p style=\"text-align: right\"><strong>PETITIONER</strong><br>(Signature)</p>\n<p><strong>THROUGH</strong><br><strong>{{details.advocate_name}}</strong><br>Advocate for the Petitioner<br>{{details.advocate_enrollment_number}} / {{details.advocate_address}} / {{details.advocate_phone}}</p>\n<h2 style=\"text-align: center\">VERIFICATION</h2>\n<p style=\"text-align: justify\">I, {{client.full_name}}, the Petitioner named above, do hereby verify that the contents of paragraphs 1 to 11 of the above petition are true and correct to the best of my knowledge and belief, and nothing material has been concealed therefrom.</p>\n<p>Verified at {{details.verification_place}} on this {{details.verification_day}} day of {{details.verification_month}}, {{details.verification_year}}.</p>\n<p style=\"text-align: right\"><strong>PETITIONER</strong><br>(Signature)</p>",
+  "original_content_html": null,
+  "formatted_content_html": null,
+  "field_schema": {
+    "schema_version": 2,
+    "fields": [
+      {
+        "key": "details.city_district",
+        "label": "Family Court city or district",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "case.case_number",
+        "label": "Petition number, if allotted",
+        "field_type": "text"
+      },
+      {
+        "key": "details.petition_year",
+        "label": "Petition year, if allotted",
+        "field_type": "integer",
+        "help_text": "Enter the full four-digit year."
+      },
+      {
+        "key": "client.full_name",
+        "label": "Full name of petitioner",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "details.petitioner_father_name",
+        "label": "Petitioner's father's name",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "details.petitioner_age",
+        "label": "Petitioner's age",
+        "field_type": "integer",
+        "required": true
+      },
+      {
+        "key": "client.occupation",
+        "label": "Petitioner's occupation",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "client.address",
+        "label": "Petitioner's current residential address",
+        "field_type": "address",
+        "required": true
+      },
+      {
+        "key": "details.respondent_full_name",
+        "label": "Full name of respondent",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "details.respondent_father_name",
+        "label": "Respondent's father's name",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "details.respondent_age",
+        "label": "Respondent's age",
+        "field_type": "integer",
+        "required": true
+      },
+      {
+        "key": "details.respondent_occupation",
+        "label": "Respondent's occupation",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "details.respondent_address",
+        "label": "Respondent's current residential address",
+        "field_type": "address",
+        "required": true
+      },
+      {
+        "key": "details.divorce_grounds",
+        "label": "Grounds for divorce",
+        "field_type": "select",
+        "required": true,
+        "options": [
+          {
+            "value": "cruelty",
+            "label": "13(1)(ia)"
+          },
+          {
+            "value": "desertion",
+            "label": "13(1)(ib)"
+          },
+          {
+            "value": "both",
+            "label": "13(1)(ia) and 13(1)(ib)"
+          }
+        ]
+      },
+      {
+        "key": "details.marriage_date",
+        "label": "Date of marriage",
+        "field_type": "date",
+        "required": true
+      },
+      {
+        "key": "details.marriage_place",
+        "label": "Place of marriage",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "details.registration_status",
+        "label": "Marriage registration status",
+        "field_type": "select",
+        "required": true,
+        "options": [
+          {
+            "value": "registered",
+            "label": "registered"
+          },
+          {
+            "value": "not_registered",
+            "label": "not registered"
+          }
+        ]
+      },
+      {
+        "key": "details.registration_details",
+        "label": "Marriage registration details",
+        "field_type": "repeater",
+        "required_when": [
+          {
+            "field": "details.registration_status",
+            "operator": "equals",
+            "value": "registered"
+          }
+        ],
+        "min_items": 0,
+        "max_items": 1,
+        "item_fields": [
+          {
+            "key": "date",
+            "label": "Date of registration",
+            "field_type": "date",
+            "required": true
+          },
+          {
+            "key": "place",
+            "label": "Place of registration",
+            "field_type": "text",
+            "required": true
+          }
+        ]
+      },
+      {
+        "key": "details.petitioner_prior_status",
+        "label": "Petitioner's status before marriage",
+        "field_type": "select",
+        "required": true,
+        "options": [
+          {
+            "value": "unmarried",
+            "label": "Unmarried"
+          },
+          {
+            "value": "bachelor",
+            "label": "Bachelor"
+          },
+          {
+            "value": "spinster",
+            "label": "Spinster"
+          }
+        ]
+      },
+      {
+        "key": "details.petitioner_prior_residence",
+        "label": "Petitioner's place of residence before marriage",
+        "field_type": "address",
+        "required": true
+      },
+      {
+        "key": "details.respondent_prior_status",
+        "label": "Respondent's status before marriage",
+        "field_type": "select",
+        "required": true,
+        "options": [
+          {
+            "value": "unmarried",
+            "label": "Unmarried"
+          },
+          {
+            "value": "bachelor",
+            "label": "Bachelor"
+          },
+          {
+            "value": "spinster",
+            "label": "Spinster"
+          }
+        ]
+      },
+      {
+        "key": "details.respondent_prior_residence",
+        "label": "Respondent's place of residence before marriage",
+        "field_type": "address",
+        "required": true
+      },
+      {
+        "key": "details.matrimonial_home_address",
+        "label": "Address of matrimonial home",
+        "field_type": "address",
+        "required": true
+      },
+      {
+        "key": "details.has_children",
+        "label": "Were children born of the marriage?",
+        "field_type": "select",
+        "required": true,
+        "options": [
+          {
+            "value": "yes",
+            "label": "Children born of the marriage"
+          },
+          {
+            "value": "no",
+            "label": "No child born of the marriage"
+          }
+        ]
+      },
+      {
+        "key": "details.number_of_children",
+        "label": "Number of children",
+        "field_type": "integer",
+        "required_when": [
+          {
+            "field": "details.has_children",
+            "operator": "equals",
+            "value": "yes"
+          }
+        ]
+      },
+      {
+        "key": "details.children_details",
+        "label": "Children's details",
+        "field_type": "repeater",
+        "required_when": [
+          {
+            "field": "details.has_children",
+            "operator": "equals",
+            "value": "yes"
+          }
+        ],
+        "min_items": 0,
+        "max_items": 20,
+        "item_fields": [
+          {
+            "key": "name",
+            "label": "Child's name",
+            "field_type": "text",
+            "required": true
+          },
+          {
+            "key": "dob",
+            "label": "Date of birth",
+            "field_type": "date",
+            "required": true
+          },
+          {
+            "key": "residing_with",
+            "label": "Currently residing with",
+            "field_type": "select",
+            "required": true,
+            "options": [
+              {
+                "value": "petitioner",
+                "label": "Petitioner"
+              },
+              {
+                "value": "respondent",
+                "label": "Respondent"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "details.cruelty_behaviour",
+        "label": "Respondent's behaviour alleged in paragraph 5(b)",
+        "field_type": "select",
+        "required_when": [
+          {
+            "field": "details.divorce_grounds",
+            "operator": "equals",
+            "value": "cruelty"
+          },
+          {
+            "field": "details.divorce_grounds",
+            "operator": "equals",
+            "value": "both"
+          }
+        ],
+        "options": [
+          {
+            "value": "hostile",
+            "label": "hostile"
+          },
+          {
+            "value": "abusive",
+            "label": "abusive"
+          },
+          {
+            "value": "indifferent",
+            "label": "indifferent"
+          }
+        ]
+      },
+      {
+        "key": "details.first_cruelty_date",
+        "label": "Date of the cruelty incident in paragraph 5(b)",
+        "field_type": "date",
+        "required_when": [
+          {
+            "field": "details.divorce_grounds",
+            "operator": "equals",
+            "value": "cruelty"
+          },
+          {
+            "field": "details.divorce_grounds",
+            "operator": "equals",
+            "value": "both"
+          }
+        ]
+      },
+      {
+        "key": "details.first_cruelty_place",
+        "label": "Place of the cruelty incident in paragraph 5(b)",
+        "field_type": "text",
+        "required_when": [
+          {
+            "field": "details.divorce_grounds",
+            "operator": "equals",
+            "value": "cruelty"
+          },
+          {
+            "field": "details.divorce_grounds",
+            "operator": "equals",
+            "value": "both"
+          }
+        ]
+      },
+      {
+        "key": "details.first_cruelty_incident",
+        "label": "Facts of the cruelty incident in paragraph 5(b)",
+        "field_type": "textarea",
+        "required_when": [
+          {
+            "field": "details.divorce_grounds",
+            "operator": "equals",
+            "value": "cruelty"
+          },
+          {
+            "field": "details.divorce_grounds",
+            "operator": "equals",
+            "value": "both"
+          }
+        ]
+      },
+      {
+        "key": "details.cruelty_incidents",
+        "label": "Further cruelty incidents under paragraph 5(c)",
+        "field_type": "repeater",
+        "min_items": 0,
+        "max_items": 20,
+        "help_text": "Complete if cruelty is pleaded. Enter further incidents in chronological order.",
+        "item_fields": [
+          {
+            "key": "date",
+            "label": "Date of incident",
+            "field_type": "date",
+            "required": true
+          },
+          {
+            "key": "description",
+            "label": "Specific incident, harassment, threat, or neglect",
+            "field_type": "textarea",
+            "required": true
+          }
+        ]
+      },
+      {
+        "key": "details.desertion_date",
+        "label": "Date of alleged desertion",
+        "field_type": "date",
+        "required_when": [
+          {
+            "field": "details.divorce_grounds",
+            "operator": "equals",
+            "value": "desertion"
+          },
+          {
+            "field": "details.divorce_grounds",
+            "operator": "equals",
+            "value": "both"
+          }
+        ]
+      },
+      {
+        "key": "details.reconciliation_attempts",
+        "label": "Dates of reconciliation attempts",
+        "field_type": "text"
+      },
+      {
+        "key": "details.breakdown_conduct",
+        "label": "Conduct alleged in paragraph 6",
+        "field_type": "select",
+        "required": true,
+        "options": [
+          {
+            "value": "cruelty",
+            "label": "cruelty"
+          },
+          {
+            "value": "desertion",
+            "label": "desertion"
+          },
+          {
+            "value": "both",
+            "label": "cruelty and desertion"
+          }
+        ]
+      },
+      {
+        "key": "details.prior_litigation_details",
+        "label": "Prior proceedings, if any",
+        "field_type": "textarea",
+        "help_text": "Include the case number, court, and status."
+      },
+      {
+        "key": "details.jurisdiction_marriage_place",
+        "label": "Place of solemnization relied on for jurisdiction",
+        "field_type": "text"
+      },
+      {
+        "key": "details.jurisdiction_last_residence",
+        "label": "Last shared residence relied on for jurisdiction",
+        "field_type": "text"
+      },
+      {
+        "key": "details.jurisdiction_current_residence",
+        "label": "Petitioner's current residence relied on for jurisdiction",
+        "field_type": "text"
+      },
+      {
+        "key": "details.court_fee_amount",
+        "label": "Court fee paid in rupees",
+        "field_type": "decimal",
+        "required": true
+      },
+      {
+        "key": "details.optional_relief",
+        "label": "Optional permanent alimony, maintenance, or child custody",
+        "field_type": "select",
+        "options": [
+          {
+            "value": "maintenance",
+            "label": "permanent alimony and maintenance"
+          },
+          {
+            "value": "custody",
+            "label": "custody of the minor child(ren)"
+          },
+          {
+            "value": "maintenance_and_custody",
+            "label": "permanent alimony and maintenance and custody of the minor child(ren)"
+          }
+        ]
+      },
+      {
+        "key": "details.filing_place",
+        "label": "Place of filing",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "case.filing_date",
+        "label": "Date of filing",
+        "field_type": "date",
+        "required": true
+      },
+      {
+        "key": "details.advocate_name",
+        "label": "Advocate's name",
+        "field_type": "text"
+      },
+      {
+        "key": "details.advocate_enrollment_number",
+        "label": "Advocate's enrollment number",
+        "field_type": "text"
+      },
+      {
+        "key": "details.advocate_address",
+        "label": "Advocate's office address",
+        "field_type": "address"
+      },
+      {
+        "key": "details.advocate_phone",
+        "label": "Advocate's phone number",
+        "field_type": "text"
+      },
+      {
+        "key": "details.verification_place",
+        "label": "Place of verification",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "details.verification_day",
+        "label": "Day of verification",
+        "field_type": "integer",
+        "required": true
+      },
+      {
+        "key": "details.verification_month",
+        "label": "Month of verification",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "key": "details.verification_year",
+        "label": "Year of verification",
+        "field_type": "integer",
+        "required": true
+      }
+    ]
+  }
+}
