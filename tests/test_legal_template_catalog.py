@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 from types import SimpleNamespace
 
@@ -9,6 +10,8 @@ from sqlalchemy.dialects.postgresql import insert
 from app.models.legal_template import LegalTemplate
 from app.schemas.legal_template_fields import TemplateFieldSchema
 from app.services.legal_template_seed import collect_drafts
+from app.resources.legal_templates.v1.legal_template_drafts import get_primary_drafts as get_frozen_primary_drafts
+from app.services.template_content_storage import TemplateContentStorage
 from app.services.legal_template_languages import validate_translation, select_approved_version
 from app.services.legal_template_review import (
     submit_for_review, record_review, publish_template, require_editable_version,
@@ -23,6 +26,41 @@ def test_catalogue_coverage():
     assert len(drafts) == 298
     assert len({d["template_key"] for d in drafts}) == len(drafts)
     assert all(d["status"] == d["review_status"] == "draft" for d in drafts)
+
+
+def test_frozen_v1_divorce_catalog_matches_original_integrity_digest():
+    draft = next(
+        item for item in get_frozen_primary_drafts()
+        if item["template_key"] == "family-matrimonial-law:divorce-petition-draft:primary"
+    )
+    payload = {
+        "schema_version": 1,
+        "content_html": draft["content_html"],
+        "original_content_html": None,
+        "formatted_content_html": None,
+    }
+
+    assert hashlib.sha256(TemplateContentStorage.encode(payload)).hexdigest() == (
+        "6e1232347de486922932f30679ef091a329f4f73b9c2a98c18b35ca9f5cb2530"
+    )
+    assert [field["key"] for field in draft["field_schema"]["fields"]] == [
+        "client.full_name",
+        "client.address",
+        "details.addressee",
+        "case.case_number",
+        "details.relationship",
+        "details.family_history",
+        "details.marriage_date",
+        "details.marriage_location",
+        "details.respondent_name",
+        "details.respondent_address",
+        "details.matrimonial_facts",
+        "details.material_facts",
+        "details.requested_action",
+        "details.supporting_records",
+        "details.signing_place",
+        "details.signing_date",
+    ]
 
 
 def test_invalid_fields():
