@@ -116,7 +116,7 @@ def _condition_matches(condition, fields, values, errors):
 
 
 def validate_values(field_schema: dict, values: Mapping, *, finalize=False,
-                    required_when=()) -> dict:
+                    required_when=(), partial=False) -> dict:
     """Validate v1/v2 values and evaluate only schema-declared bounded conditions."""
     schema = TemplateFieldSchema.model_validate(field_schema)
     fields = {f.key: f for f in schema.fields}
@@ -125,14 +125,18 @@ def validate_values(field_schema: dict, values: Mapping, *, finalize=False,
     normalized = {}
     errors = {}
     for key, field in fields.items():
+        if partial and key not in values:
+            continue
         try:
             if field.sensitive and values.get(key) is not None:
                 raise ValueError("Protected field resolver required")
             normalized[key] = normalize_value(field, values.get(key))
         except (ValueError, TypeError) as exc:
             errors[key] = str(exc)
-    required = {f.key for f in schema.fields if f.required}
+    required = {f.key for f in schema.fields if f.required and (not partial or f.key in values)}
     for field in schema.fields:
+        if partial and field.key not in values:
+            continue
         if field.key in errors:
             continue
         if any(_condition_matches(rule, fields, normalized, errors)
@@ -144,6 +148,10 @@ def validate_values(field_schema: dict, values: Mapping, *, finalize=False,
             raise ValueError("Invalid conditional rule")
         target, source = rule["target"], rule["source"]
         if target not in fields or source not in fields or target == source:
+            raise ValueError("Invalid conditional field reference")
+        if partial and (target not in values or source not in values):
+            continue
+        if target == source:
             raise ValueError("Invalid conditional field reference")
         if fields[source].field_type not in {"boolean", "select"} or fields[source].sensitive:
             raise ValueError("Condition source must be a non-sensitive boolean or select")
