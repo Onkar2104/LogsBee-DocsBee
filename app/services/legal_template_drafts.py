@@ -49,6 +49,8 @@ def _build_divorce_petition_draft(entry: dict) -> dict:
             blocks.append(f"<p>{escape(guidance)}</p>")
         blocks.append(f"<p>{{{{{key}}}}}</p>")
 
+    add("case.court_name", "Family Court name", "text", True)
+    add("case.case_number", "Petition or case number", "text")
     add("client.full_name", "Petitioner full name", "text", True)
     add("client.address", "Petitioner address", "address", True)
     add("details.petitioner_age_occupation", "Petitioner age and occupation")
