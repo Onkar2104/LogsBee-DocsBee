@@ -599,10 +599,28 @@ def test_divorce_petition_system_draft_has_declared_fields_and_pleading_sections
     assert draft["name"] == "Contested Divorce Petition – Hindu Marriage Act, 1955 (Draft v3)"
     assert "Section 13(1)(ia)" in content
     assert "Section 13(1)(ib)" in content
-    for heading in ("IN THE MATTER OF", "VERSUS", "PETITION", "GROUNDS", "PRAYER", "VERIFICATION"):
+
+    # Assert the actual semantic structure used by the v3 pleading.
+    assert "<h2>IN THE MATTER OF</h2>" in content
+    assert "<p>VERSUS</p>" in content
+    for heading in (
+        "PETITION UNDER SECTION 13 OF THE HINDU MARRIAGE ACT, 1955",
+        "MATERIAL FACTS AND CHRONOLOGY",
+        "GROUNDS PLEADED — COMPLETE ONLY WHERE INSTRUCTED AND LEGALLY SUSTAINABLE",
+        "GROUNDS",
+        "PRAYER",
+        "VERIFICATION",
+    ):
         assert f"<h2>{heading}</h2>" in content
-    assert validate_placeholders(content, draft["field_schema"])
+
+    assert validate_placeholders(content, draft["field_schema"]) == []
     field_keys = {field["key"] for field in draft["field_schema"]["fields"]}
-    assert {"case.court_name", "case.case_number", "client.full_name",
-            "details.marriage_date", "details.jurisdiction_facts",
-            "details.grounds_of_petition", "details.final_reliefs"} <= field_keys
+    assert {
+        "case.court_name",
+        "case.case_number",
+        "client.full_name",
+        "details.marriage_date",
+        "details.jurisdiction_facts",
+        "details.grounds_of_petition",
+        "details.final_reliefs",
+    } <= field_keys
