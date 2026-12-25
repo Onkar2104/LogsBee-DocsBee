@@ -57,12 +57,16 @@ def _normalize_scalar(kind, options, value):
 def normalize_value(field, value):
     """Normalize a declared field; arrays are accepted only for multiselect fields."""
     if field.field_type == "repeater":
-        if value is None or value == []:
+        if value is None:
+            if field.min_items:
+                raise ValueError("Repeater has fewer than the minimum number of rows")
             return None
         if not isinstance(value, list) or len(value) > field.max_items:
             raise ValueError("Expected a bounded list of repeater rows")
         if len(value) < field.min_items:
             raise ValueError("Repeater has fewer than the minimum number of rows")
+        if not value:
+            return None
         item_fields = {item.key: item for item in field.item_fields}
         normalized_rows = []
         for row in value:
