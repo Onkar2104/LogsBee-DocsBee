@@ -10,10 +10,10 @@ from app.services.legal_template_value_validation import validate_values
 
 
 _EACH_BLOCK = re.compile(
-    r"\\{\\{#each (details\\.[a-z][a-z0-9_]*)\\}\\}(.*?)\\{\\{/each\\}\\}",
+    r"\{\{#each (details\.[a-z][a-z0-9_]*)\}\}(.*?)\{\{/each\}\}",
     re.DOTALL,
 )
-_ITEM_TOKEN = re.compile(r"\\{\\{item\\.([a-z][a-z0-9_]*)\\}\\}")
+_ITEM_TOKEN = re.compile(r"\{\{item\.([a-z][a-z0-9_]*)\}\}")
 
 
 def _expand_repeaters(content_html, schema, values):
