@@ -43,7 +43,7 @@ class LegalTemplatePreview:
             CaseService.require_active(client)
             Repository.require_analysis_ready(template, version)
         # Never resolve protected fields into a normal preview.
-        safe_schema = {"schema_version": 1, "fields": [
+        safe_schema = {"schema_version": schema.schema_version, "fields": [
             field.model_dump(mode="json") for field in schema.fields if not field.sensitive
         ]}
         values = {}
