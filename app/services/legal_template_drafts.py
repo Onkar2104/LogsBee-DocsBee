@@ -37,6 +37,8 @@ SPECIFIC = {
 def _build_divorce_petition_draft(entry: dict) -> dict:
     """Versioned professional pleading scaffold; advocate review is mandatory."""
     fields = []
+    paragraph_number = 1
+    number_pleadings = False
     blocks = [
         "<h1>IN THE COURT OF THE PRINCIPAL JUDGE, FAMILY COURT AT {{case.court_name}}</h1>",
         "<p>H.M.P. No.: {{case.case_number}}</p>",
@@ -63,13 +65,19 @@ def _build_divorce_petition_draft(entry: dict) -> dict:
         fields.append(field)
         if guidance:
             blocks.append(f"<p><em>{escape(guidance)}</em></p>")
+        nonlocal paragraph_number
         if kind == "repeater":
-            blocks.append(f"<p>{{{{#{'each'} {key}}}}}</p>")
+            body = f"<strong>{escape(label)}:</strong> {{{{#each {key}}}}}"
             for item in item_fields or []:
-                blocks.append(f"<p>{escape(item['label'])}: {{{{item.{item['key']}}}}}</p>")
-            blocks.append("<p>{{/each}}</p>")
+                body += f"<p>{escape(item['label'])}: {{{{item.{item['key']}}}}}</p>"
+            body += "{{/each}}"
         else:
-            blocks.append(f"<p>{{{{{key}}}}}</p>")
+            body = f"<strong>{escape(label)}:</strong> {{{{{key}}}}}"
+        if number_pleadings:
+            blocks.append(f'<ol start="{paragraph_number}"><li>{body}</li></ol>')
+            paragraph_number += 1
+        else:
+            blocks.append(f"<p>{body}</p>")
 
     def condition(key, value="pleaded"):
         return [{"field": key, "operator": "equals", "value": value}]
@@ -89,9 +97,12 @@ def _build_divorce_petition_draft(entry: dict) -> dict:
         "<p>The Petitioner respectfully states as follows:</p>",
     ])
 
+    number_pleadings = True
     add("details.marriage_date", "Date of marriage", "date", True)
     add("details.marriage_place", "Place of solemnisation of marriage", "text", True)
     add("details.marriage_ceremony", "Marriage ceremony and facts establishing applicability of the Hindu Marriage Act, 1955")
+    add("details.section_5_conditions", "Facts addressing applicable conditions for a valid Hindu marriage under Section 5, including prohibited relationship and sapinda particulars where relevant", required=True)
+    add("details.marriage_validity_issues", "Any alleged issue concerning validity, voidability or subsistence of the marriage; state facts and legal position as advised")
     add("details.marriage_registration", "Marriage registration particulars and certificate details, if any")
     add("details.last_shared_residence", "Last matrimonial residence", "address")
     add("details.cohabitation_period", "Period of cohabitation and relevant particulars")
@@ -151,6 +162,7 @@ def _build_divorce_petition_draft(entry: dict) -> dict:
 
     blocks.append("<h2>STATUTORY AND PROCEDURAL DISCLOSURES</h2>")
     add("details.section_23_compliance_facts", "Facts relevant to the Court's consideration under Section 23, including own-wrong, condonation, connivance, collusion, unnecessary delay and any other applicable statutory condition", required=True)
+    add("details.counsel_statutory_review", "Counsel's confirmation of statutory eligibility, bars, applicable waiting or continuous-period requirements and maintainability; do not treat this as a client admission", required=True)
     add("details.prior_proceedings_exist", "Are there prior or pending matrimonial or related proceedings?", "select", True,
         options=[{"value": "yes", "label": "Yes"}, {"value": "no", "label": "No"}])
     add("details.prior_proceedings", "Court, case number, parties, orders and current status of each proceeding",
