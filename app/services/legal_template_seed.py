@@ -2,7 +2,7 @@
 import argparse
 import uuid
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from app.models.client import utc_now
