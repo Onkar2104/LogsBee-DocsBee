@@ -23,6 +23,8 @@ def _expand_repeaters(content_html, schema, values):
     repeater_fields = {
         field.key: field for field in schema.fields if field.field_type == "repeater"
     }
+    occupied_keys = {field.key for field in schema.fields}
+    next_synthetic_id = 0
 
     def expand(match):
         key, body = match.groups()
@@ -39,7 +41,13 @@ def _expand_repeaters(content_html, schema, values):
             def replace_item(item_match):
                 item_key = item_match.group(1)
                 item_field = allowed[item_key]
-                synthetic = f"details.repeatitem{len(fields)}"
+                nonlocal next_synthetic_id
+                while True:
+                    synthetic = f"details.repeatitem{next_synthetic_id}"
+                    next_synthetic_id += 1
+                    if synthetic not in occupied_keys:
+                        occupied_keys.add(synthetic)
+                        break
                 fields[synthetic] = item_field.model_copy(update={
                     "key": synthetic,
                     "field_type": "text" if item_field.field_type in {"select", "boolean", "date", "integer", "decimal"} else item_field.field_type,
