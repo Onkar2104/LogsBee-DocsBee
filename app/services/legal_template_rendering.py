@@ -37,6 +37,9 @@ class _Renderer(HTMLParser):
                 value = next(option.label for option in field.options if option.value == value)
             elif field.field_type == "boolean":
                 value = "Yes" if value else "No"
+            elif field.field_type == "multiselect":
+                labels = {option.value: option.label for option in field.options}
+                value = ", ".join(labels[item] for item in value)
             self.parts.append(escape(str(value)).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>"))
             position = match.end()
         self.parts.append(escape(data[position:]))
