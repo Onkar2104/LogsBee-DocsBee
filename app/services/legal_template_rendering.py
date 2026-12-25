@@ -49,6 +49,8 @@ def render_template(content_html: str, field_schema: dict, values, *,
                     finalize=False, required_when=()) -> dict:
     """Return rendered HTML or structured validation errors, never partial invalid HTML."""
     validate_placeholders(content_html, field_schema)
+    if "{{#each " in content_html or "{{/each}}" in content_html:
+        raise ValueError("Repeatable-section rendering is not enabled yet")
     schema = TemplateFieldSchema.model_validate(field_schema)
     validation = validate_values(field_schema, values, finalize=finalize,
                                  required_when=required_when)
