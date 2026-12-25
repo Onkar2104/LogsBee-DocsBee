@@ -529,3 +529,59 @@ def test_repeater_multiple_sections_keep_values_isolated():
         },
     )
     assert rendered["content_html"] == "<p>Child A</p><strong>Witness B</strong>"
+
+
+
+def test_schema_v2_client_and_case_prefill_keep_declared_values():
+    account = uuid4()
+    client = SimpleNamespace(
+        account_id=account, is_archived=False, first_name=" Asha ",
+        last_name=" Deshmukh ", phone_number="5550100", email="asha@example.test",
+        date_of_birth=date(1990, 1, 1), address="Pune", occupation="Teacher",
+    )
+    case = case_record()
+    case.account_id = account
+    case.client_id = uuid4()
+    s = {
+        "schema_version": 2,
+        "fields": [
+            {"key": "client.full_name", "label": "Client", "field_type": "text", "required": True},
+            {"key": "case.filing_date", "label": "Filing date", "field_type": "date"},
+            {"key": "details.reliefs", "label": "Reliefs", "field_type": "multiselect",
+             "options": [{"value": "maintenance", "label": "Maintenance"}]},
+            {"key": "details.children", "label": "Children", "field_type": "repeater",
+             "min_items": 0, "max_items": 3,
+             "item_fields": [{"key": "name", "label": "Name", "field_type": "text"}]},
+        ],
+    }
+
+    values = map_client_fields(client, s, account_id=account)
+    values.update(map_case_fields(case, s, account_id=account, client_id=case.client_id))
+
+    assert values == {
+        "client.full_name": "Asha Deshmukh",
+        "case.filing_date": "2026-01-01",
+    }
+
+
+def test_schema_v2_missing_field_detection_keeps_conditional_required_state():
+    s = {
+        "schema_version": 2,
+        "fields": [
+            {"key": "client.full_name", "label": "Client", "field_type": "text", "required": True},
+            {"key": "details.has_children", "label": "Children?", "field_type": "boolean"},
+            {"key": "details.children", "label": "Children names", "field_type": "textarea",
+             "required_when": [{"field": "details.has_children", "operator": "equals", "value": True}]},
+        ],
+    }
+    result = detect_missing_fields(
+        "<p>{{client.full_name}} {{details.has_children}} {{details.children}}</p>",
+        s,
+        {"client.full_name": "Asha Deshmukh", "details.has_children": True},
+    )
+
+    assert result["available_count"] == 2
+    assert [field["key"] for field in result["missing_required_fields"]] == [
+        "details.children"
+    ]
+    assert result["required_fields_present"] is False
