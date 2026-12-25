@@ -585,3 +585,24 @@ def test_schema_v2_missing_field_detection_keeps_conditional_required_state():
         "details.children"
     ]
     assert result["required_fields_present"] is False
+
+
+
+def test_divorce_petition_system_draft_has_declared_fields_and_pleading_sections():
+    from app.services.legal_template_drafts import get_primary_drafts
+
+    draft = next(
+        item for item in get_primary_drafts()
+        if item["document_type"] == "divorce-petition-draft"
+    )
+    content = draft["content_html"]
+    assert draft["name"] == "Contested Divorce Petition Draft – Hindu Marriage Act, 1955"
+    assert "Section 13(1)(ia)" in content
+    assert "Section 13(1)(ib)" in content
+    for heading in ("IN THE MATTER OF", "VERSUS", "PETITION", "GROUNDS", "PRAYER", "VERIFICATION"):
+        assert f"<h2>{heading}</h2>" in content
+    assert validate_placeholders(content, draft["field_schema"])
+    field_keys = {field["key"] for field in draft["field_schema"]["fields"]}
+    assert {"case.court_name", "case.case_number", "client.full_name",
+            "details.marriage_date", "details.jurisdiction_facts",
+            "details.grounds_of_petition", "details.final_reliefs"} <= field_keys
