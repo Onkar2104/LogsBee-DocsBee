@@ -112,7 +112,9 @@ def _condition_matches(condition, fields, values, errors):
                                   condition.value)
     if condition.operator == "equals":
         return value == expected
-    return value != expected
+    # Empty values are handled explicitly by is_empty/is_not_empty. A
+    # not_equals condition should only match an answered source field.
+    return value is not None and value != expected
 
 
 def validate_values(field_schema: dict, values: Mapping, *, finalize=False,
