@@ -123,7 +123,7 @@ def test_changed_system_draft_is_appended_without_mutating_existing_versions():
     from app.services.legal_template_seed import add_changed_draft_versions
 
     template_id = uuid.uuid4()
-    template = SimpleNamespace(id=template_id)
+    template = SimpleNamespace(id=template_id, template_scope="system")
     existing = SimpleNamespace(version_number=1, content_html="<p>Old</p>",
                                field_schema={"schema_version": 1, "fields": []},
                                review_status="approved", published_at=object())
