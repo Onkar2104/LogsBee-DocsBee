@@ -2,7 +2,7 @@
 import argparse
 import uuid
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from app.models.client import utc_now
@@ -66,11 +66,57 @@ def seed_system_templates(db, drafts=None):
     return counts
 
 
+
+def add_changed_draft_versions(db, drafts=None):
+    """Append changed draft versions without mutating any existing version.
+
+    Published versions remain active until the new draft completes the normal
+    legal-review and publication workflow.
+    """
+    if drafts is None:
+        drafts = collect_drafts()
+    counts = {"versions_created": 0, "versions_unchanged": 0, "templates_missing": 0}
+    for draft in sorted(drafts, key=lambda item: item["template_key"]):
+        template = db.scalar(select(LegalTemplate).where(
+            LegalTemplate.template_scope == "system",
+            LegalTemplate.template_key == draft["template_key"],
+        ).with_for_update())
+        if template is None:
+            counts["templates_missing"] += 1
+            continue
+        versions = db.scalars(select(LegalTemplateVersion).where(
+            LegalTemplateVersion.template_id == template.id,
+            LegalTemplateVersion.language_code == "en",
+        ).with_for_update()).all()
+        if any(
+            version.content_html == draft["content_html"]
+            and version.field_schema == draft["field_schema"]
+            for version in versions
+        ):
+            counts["versions_unchanged"] += 1
+            continue
+        next_number = max((version.version_number for version in versions), default=0) + 1
+        db.add(LegalTemplateVersion(
+            id=uuid.uuid4(),
+            template_id=template.id,
+            version_number=next_number,
+            language_code="en",
+            content_html=draft["content_html"],
+            field_schema=draft["field_schema"],
+            review_status="draft",
+            created_at=utc_now(),
+        ))
+        counts["versions_created"] += 1
+    db.flush()
+    return counts
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--refresh-drafts", action="store_true",
+                      help="Append changed English draft versions; never overwrite or publish")
     args = parser.parse_args()
     drafts = collect_drafts()
     if args.dry_run:
@@ -80,7 +126,8 @@ def main():
         return
     from app.db.session import SessionLocal
     with SessionLocal.begin() as db:
-        counts = seed_system_templates(db, drafts)
+        counts = (add_changed_draft_versions(db, drafts) if args.refresh_drafts
+                  else seed_system_templates(db, drafts))
     print(counts)
 
 
