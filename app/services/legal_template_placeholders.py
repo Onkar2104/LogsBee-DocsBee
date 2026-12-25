@@ -45,7 +45,7 @@ class _PlaceholderParser(HTMLParser):
         self.keys = []
         self.stack = []
         self.repeaters = []
-        self.item_keys = set()
+        self.item_keys = {}
 
     def handle_starttag(self, tag, attrs):
         safe_start_tag(tag, attrs)
@@ -80,7 +80,7 @@ class _PlaceholderParser(HTMLParser):
             elif item:
                 if not self.repeaters:
                     raise ValueError("Repeater item token outside repeatable section")
-                self.item_keys.add(item.group(1))
+                self.item_keys.setdefault(self.repeaters[-1], set()).add(item.group(1))
             else:
                 if self.repeaters:
                     raise ValueError("Only item tokens are allowed inside repeatable sections")
@@ -133,7 +133,7 @@ def validate_placeholders(content_html: str, field_schema: dict) -> list[str]:
         if repeater_key not in repeater_fields:
             raise ValueError("Unknown repeatable section")
         allowed_items = {item.key for item in repeater_fields[repeater_key].item_fields}
-        if parser.item_keys - allowed_items:
+        if parser.item_keys.get(repeater_key, set()) - allowed_items:
             raise ValueError("Undeclared repeater item fields")
     unknown = set(keys) - declared
     unused = declared - set(keys)
