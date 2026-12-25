@@ -74,7 +74,7 @@ def _build_divorce_petition_draft(entry: dict) -> dict:
         else:
             body = f"<strong>{escape(label)}:</strong> {{{{{key}}}}}"
         if number_pleadings:
-            blocks.append(f'<ol start="{paragraph_number}"><li>{body}</li></ol>')
+            blocks.append(f"<p>{paragraph_number}. {body}</p>")
             paragraph_number += 1
         else:
             blocks.append(f"<p>{body}</p>")
