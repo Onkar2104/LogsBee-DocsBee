@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 FieldType = Literal[
     "text", "textarea", "date", "integer", "decimal", "select",
-    "boolean", "address", "multiselect",
+    "boolean", "address", "multiselect", "repeater",
 ]
 PROFILE_FIELDS = {
     "client.full_name": "text",
@@ -50,6 +50,26 @@ class TemplateFieldCondition(BaseModel):
         return self
 
 
+class TemplateRepeaterItemField(BaseModel):
+    """One bounded scalar field inside a repeatable row."""
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(min_length=1, max_length=40, pattern=r"^[a-z][a-z0-9_]{0,39}$")
+    label: str = Field(min_length=1, max_length=200)
+    field_type: Literal["text", "textarea", "date", "integer", "decimal", "boolean", "address", "select"]
+    required: bool = False
+    help_text: str | None = Field(default=None, max_length=500)
+    options: list[TemplateFieldOption] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def validate_item_options(self):
+        if self.field_type == "select":
+            if not self.options or len({o.value for o in self.options}) != len(self.options):
+                raise ValueError("Repeater selection fields require unique options")
+        elif self.options:
+            raise ValueError("Only repeater selection fields may define options")
+        return self
+
+
 class TemplateField(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: str = Field(min_length=1, max_length=150)
@@ -60,6 +80,9 @@ class TemplateField(BaseModel):
     help_text: str | None = Field(default=None, max_length=500)
     options: list[TemplateFieldOption] = Field(default_factory=list, max_length=100)
     required_when: list[TemplateFieldCondition] = Field(default_factory=list, max_length=10)
+    min_items: int = Field(default=0, ge=0, le=20)
+    max_items: int = Field(default=10, ge=1, le=20)
+    item_fields: list[TemplateRepeaterItemField] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
     def validate_definition(self):
@@ -71,6 +94,15 @@ class TemplateField(BaseModel):
             raise ValueError("Unsupported template field key")
         if any(part in self.key.lower() for part in ("aadhaar", "aadhar", "uidai")):
             raise ValueError("Aadhaar fields require a separate authorized workflow")
+        if self.field_type == "repeater":
+            if self.key in known or not self.item_fields:
+                raise ValueError("Repeaters require case-detail keys and item field definitions")
+            if self.min_items > self.max_items:
+                raise ValueError("Repeater minimum cannot exceed maximum")
+            if len({item.key for item in self.item_fields}) != len(self.item_fields):
+                raise ValueError("Repeater item keys must be unique")
+        elif self.item_fields or self.min_items != 0 or self.max_items != 10:
+            raise ValueError("Repeater settings are only valid for repeater fields")
         if self.field_type in {"select", "multiselect"}:
             if not self.options or len({o.value for o in self.options}) != len(self.options):
                 raise ValueError("Selection fields require unique options")
@@ -97,7 +129,7 @@ class TemplateFieldSchema(BaseModel):
         fields = {field.key: field for field in self.fields}
         for target in self.fields:
             if self.schema_version == 1 and (
-                target.field_type == "multiselect" or target.required_when
+                target.field_type in {"multiselect", "repeater"} or target.required_when
             ):
                 raise ValueError("Advanced field definitions require schema version 2")
             for condition in target.required_when:
