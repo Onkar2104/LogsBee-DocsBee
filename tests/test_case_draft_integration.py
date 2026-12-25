@@ -23,6 +23,8 @@ from app.models.google_drive import AudioRecording
 from app.models.legal_template import CaseTemplateDetail, LegalTemplate, LegalTemplateVersion
 from app.schemas.case import CaseCreationRequest
 from app.services.atomic_case_creation import AtomicCaseCreation
+from app.services.case_supporting_document import CaseSupportingDocument
+from app.services.case_supporting_preview import CaseSupportingPreview
 from app.services.document_association_service import DocumentAssociationService
 from app.services.document_service import DocumentService
 from app.services.payment_service import PaymentService
@@ -231,3 +233,73 @@ def test_template_case_creation_persists_and_renders_repeater_rows(pg):
             "<p>Ravi - [Not provided: Date of birth]</p>"
         )
         assert result.template_completion_status == "finalized"
+
+
+
+def test_supporting_document_repeater_values_are_persisted_and_reloaded(pg):
+    with Session(pg) as db:
+        user, client_id = seed(db)
+        user.permission_codes.append("cases.update")
+        category, case_type = "family-matrimonial-law", "divorce-petition-draft"
+        case_result = AtomicCaseCreation.create(
+            db, user, client_id,
+            CaseCreationRequest(case_title="Supporting repeater case", case_type=case_type,
+                                legal_category=category),
+            "unused",
+        )
+        template = LegalTemplate(name="Supporting repeater template",
+            template_key="test-supporting-repeater-template", template_scope="system",
+            template_kind="supporting", legal_category=category, case_type=case_type,
+            document_type=case_type, status="published")
+        db.add(template)
+        db.flush()
+        now = datetime.now(timezone.utc)
+        schema = {
+            "schema_version": 2,
+            "fields": [{
+                "key": "details.witnesses",
+                "label": "Witnesses",
+                "field_type": "repeater",
+                "min_items": 0,
+                "max_items": 4,
+                "item_fields": [
+                    {"key": "name", "label": "Name", "field_type": "text", "required": True},
+                    {"key": "role", "label": "Role", "field_type": "text"},
+                ],
+            }],
+        }
+        version = LegalTemplateVersion(template_id=template.id, version_number=1,
+            language_code="en",
+            content_html="<h2>Witnesses</h2>{{#each details.witnesses}}<p>{{item.name}} ({{item.role}})</p>{{/each}}",
+            field_schema=schema, review_status="approved", reviewed_by=UUID(user.id),
+            reviewed_at=now, published_at=now)
+        db.add(version)
+        db.commit()
+
+        from types import SimpleNamespace
+        request = SimpleNamespace(
+            template_id=template.id,
+            version_id=version.id,
+            values={"details.witnesses": [
+                {"name": "Meera", "role": "Neighbor"},
+                {"name": "Arun", "role": ""},
+            ]},
+            mode="finalize",
+            title="Witness list",
+        )
+        document_id = CaseSupportingDocument.create(db, user, case_result.id, request)
+        document = db.get(Document, document_id)
+        assert document.content == "<h2>Witnesses</h2><p>Meera (Neighbor)</p><p>Arun ([Not provided: Role])</p>"
+        saved = db.query(CaseTemplateDetail).filter_by(
+            case_id=case_result.id, field_key="details.witnesses"
+        ).one()
+        assert saved.value_json == [
+            {"name": "Meera", "role": "Neighbor"},
+            {"name": "Arun", "role": None},
+        ]
+        reloaded = CaseSupportingPreview.prepare(
+            db, user, case_result.id, template.id, version.id, {}
+        )
+        assert reloaded["values"]["details.witnesses"] == saved.value_json
+        snapshot = __import__("json").loads(document.template_values_snapshot)
+        assert snapshot["details.witnesses"] == saved.value_json
