@@ -596,7 +596,7 @@ def test_divorce_petition_system_draft_has_declared_fields_and_pleading_sections
         if item["document_type"] == "divorce-petition-draft"
     )
     content = draft["content_html"]
-    assert draft["name"] == "Contested Divorce Petition Draft – Hindu Marriage Act, 1955"
+    assert draft["name"] == "Contested Divorce Petition – Hindu Marriage Act, 1955 (Draft v3)"
     assert "Section 13(1)(ia)" in content
     assert "Section 13(1)(ib)" in content
     for heading in ("IN THE MATTER OF", "VERSUS", "PETITION", "GROUNDS", "PRAYER", "VERIFICATION"):
