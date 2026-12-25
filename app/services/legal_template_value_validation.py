@@ -79,6 +79,9 @@ def normalize_value(field, value):
                 normalized_row[key] = normalized
             normalized_rows.append(normalized_row)
         return normalized_rows
+    if field.field_type == "multiselect":
+        if value is None or value == []:
+            return None
         if not isinstance(value, list) or len(value) > len(field.options):
             raise ValueError("Expected a bounded list of selected options")
         if any(not isinstance(item, str) for item in value):
