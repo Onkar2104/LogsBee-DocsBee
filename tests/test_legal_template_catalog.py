@@ -147,3 +147,32 @@ def test_changed_system_draft_is_appended_without_mutating_existing_versions():
     assert existing.content_html == "<p>Old</p>"
     assert existing.published_at is not None
     db.flush.assert_called_once()
+
+
+def test_divorce_petition_v3_has_structured_conditional_pleadings():
+    draft = next(
+        item for item in collect_drafts()
+        if item["template_key"] == "family-matrimonial-law:divorce-petition-draft:primary"
+    )
+    schema = draft["field_schema"]
+    fields = {field["key"]: field for field in schema["fields"]}
+    content = draft["content_html"]
+
+    assert schema["schema_version"] == 2
+    assert len(fields) >= 40
+    assert fields["details.matrimonial_events"]["field_type"] == "repeater"
+    assert fields["details.matrimonial_events"]["min_items"] == 1
+    assert fields["details.children_details"]["required_when"] == [
+        {"field": "details.children_exist", "operator": "equals", "value": "yes"}
+    ]
+    assert fields["details.cruelty_particulars"]["required_when"] == [
+        {"field": "details.ground_cruelty_pleaded", "operator": "equals", "value": "pleaded"}
+    ]
+    assert fields["details.desertion_particulars"]["required_when"] == [
+        {"field": "details.ground_desertion_pleaded", "operator": "equals", "value": "pleaded"}
+    ]
+    assert fields["details.documents_and_evidence"]["field_type"] == "repeater"
+    assert "Section 19" in content
+    assert "Section 23" in content
+    assert '<ol start="1">' in content
+    assert "Hindu Marriage Act, 1955" in draft["name"]
