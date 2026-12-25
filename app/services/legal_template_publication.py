@@ -61,7 +61,6 @@ class LegalTemplatePublication:
     def submit(cls, db, user, template_id, version_id, *, system=False):
         template, version, _ = cls._locked(db, user, template_id, version_id, system=system)
         try:
-            validate_placeholders(version.content_html, version.field_schema)
             submit_for_review(template, version)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -73,8 +72,6 @@ class LegalTemplatePublication:
         template, version, actor_id = cls._locked(db, user, template_id, version_id,
                                                   system=system, reviewer=True)
         try:
-            if data.approved:
-                validate_placeholders(version.content_html, version.field_schema)
             record_review(template, version, actor_id, approved=data.approved, notes=data.notes)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc

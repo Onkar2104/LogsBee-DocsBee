@@ -23,6 +23,8 @@ def detect_missing_fields(content_html: str, field_schema: dict, values: Mapping
     keys = validate_placeholders(content_html, field_schema)
     schema = TemplateFieldSchema.model_validate(field_schema)
     fields = {field.key: field for field in schema.fields}
+    # A validated repeater can appear as a block instead of a flat placeholder.
+    keys += [key for key, field in fields.items() if field.field_type == "repeater" and key not in keys]
     availability = validate_values(field_schema, values)
     required_keys = set(availability["missing_required"])
     available = []
