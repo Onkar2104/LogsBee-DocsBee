@@ -136,7 +136,7 @@ class TemplateFieldSchema(BaseModel):
                 source = fields.get(condition.field)
                 if source is None or source.key == target.key:
                     raise ValueError("Conditional requirement references an unknown field")
-                if source.sensitive or source.field_type in {"multiselect"}:
+                if source.sensitive or source.field_type in {"multiselect", "repeater"}:
                     raise ValueError("Condition source must be a non-sensitive scalar field")
                 if condition.operator in {"equals", "not_equals"}:
                     value = condition.value
