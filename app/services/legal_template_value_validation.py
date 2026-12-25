@@ -139,7 +139,8 @@ def validate_values(field_schema: dict, values: Mapping, *, finalize=False,
             continue
         if field.key in errors:
             continue
-        if any(_condition_matches(rule, fields, normalized, errors)
+        if any((not partial or rule.field in values)
+               and _condition_matches(rule, fields, normalized, errors)
                for rule in field.required_when):
             required.add(field.key)
     # Retain the legacy trusted-call contract for existing v1 callers.
