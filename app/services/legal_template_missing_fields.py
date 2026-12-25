@@ -6,6 +6,7 @@ from app.schemas.legal_template_fields import TemplateFieldSchema
 from app.services.legal_template_placeholders import validate_placeholders
 from app.services.legal_template_client_mapping import map_client_fields
 from app.services.legal_template_case_mapping import map_case_fields, load_case_details
+from app.services.legal_template_value_validation import validate_values
 
 
 def is_missing(value):
@@ -22,6 +23,8 @@ def detect_missing_fields(content_html: str, field_schema: dict, values: Mapping
     keys = validate_placeholders(content_html, field_schema)
     schema = TemplateFieldSchema.model_validate(field_schema)
     fields = {field.key: field for field in schema.fields}
+    availability = validate_values(field_schema, values)
+    required_keys = set(availability["missing_required"])
     available = []
     required = []
     optional = []
@@ -30,7 +33,7 @@ def detect_missing_fields(content_html: str, field_schema: dict, values: Mapping
         definition = field.model_dump(mode="json")
         # Sensitive values are not exposed until a protected resolver exists.
         if field.sensitive or is_missing(values.get(key)):
-            (required if field.required else optional).append(definition)
+            (required if key in required_keys else optional).append(definition)
         else:
             available.append(definition)
     return {
