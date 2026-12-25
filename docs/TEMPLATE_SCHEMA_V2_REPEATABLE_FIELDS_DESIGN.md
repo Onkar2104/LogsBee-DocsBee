@@ -1,6 +1,6 @@
 # Template schema v2 and repeatable-field implementation design
 
-**Status:** design proposal on `feature/production-legal-template-library`. No runtime contract changed by this document.
+**Status:** staged implementation. Phase 1 adds versioned conditional requirements and multi-select values. Repeatable groups remain a design-only follow-up and are not accepted by the runtime schema yet.
 
 ## Why this is required
 
@@ -14,7 +14,13 @@ The divorce drafting prototype proposes party-specific keys such as `petitioner.
 - Use `details.*` for all case-specific facts, including party-role-specific values such as `details.petitioner_full_name` and `details.respondent_full_name`.
 - Do not map the respondent to `client.full_name`; only the selected client/petitioner may use that profile field when the role is explicitly confirmed.
 
-## Proposed schema version 2
+## Schema version 2: staged rollout
+
+**Phase 1 runtime scope:** scalar fields, conditional required rules, and bounded multi-select values. The backend currently rejects repeater definitions. This avoids accepting array-of-object values before safe block rendering, nested item validation, and both case-creation UIs are ready.
+
+**Phase 2 proposal:** repeatable groups and their safe block grammar, as specified below. The example and renderer contract in that phase are not implemented yet.
+
+### Phase 1 runtime contract
 
 Keep schema version 1 valid and unchanged. Version 2 is opt-in for new template versions only. Reject unknown properties and operators. Keep keys globally unique, including nested item keys within their repeater.
 
@@ -50,7 +56,7 @@ Example (illustrative contract, not an implemented API payload):
 }
 ```
 
-Contract rules:
+Phase 1 contract rules:
 1. Add a small fixed operator set: `equals`, `not_equals`, `is_empty`, and `is_not_empty`. Do not support arbitrary expressions, scripts, or client-provided rule code.
 2. Conditions reference only declared top-level scalar fields. Disallow self-reference, cycles, unknown fields, sensitive condition sources, and unsupported value types.
 3. A hidden field is not required and is not rendered. A conditionally required field is validated only while visible.
@@ -59,7 +65,7 @@ Contract rules:
 6. Multi-select values are bounded arrays of allowed option values. Decimal/currency inputs use the existing decimal validation and must not use binary floating-point accounting.
 7. Preserve schema v1 serialization exactly for old templates. A schema v2 version must not silently downgrade to v1 or be passed through a v1-only consumer.
 
-## Rendering contract
+### Phase 2 repeatable-field rendering proposal
 
 A repeater needs explicit, bounded iteration in the template language. Do not serialize a Python/JSON list into a string and inject it as HTML.
 
@@ -74,17 +80,17 @@ Proposed safe block grammar:
 
 The existing flat placeholder parity check must be extended to validate both scalar tokens and repeater block references. The existing source-preserving insertion compiler must not place fields inside a block it does not understand.
 
-## Backend changes required
+## Remaining backend and frontend work
 
-- Pydantic schema models: retain v1; add strict v2 field, condition, repeater item, and option definitions.
-- Preview request values: support a bounded JSON value model for scalar values, multi-select arrays, and repeater arrays; enforce maximum depth, item count, string length and total serialized size.
-- Value validation: evaluate visibility/required rules deterministically; validate each repeater row against its nested schema; return stable path-specific errors such as `details.children[0].date_of_birth`.
+- Repeater schema models: not yet implemented. Retain v1 and the current v2 condition/multi-select contract; add strict repeater item definitions only with phase 2.
+- Preview request values: phase 1 accepts bounded scalar values and bounded arrays of strings for multi-select. Repeater arrays require a separate bounded recursive JSON value model in phase 2.
+- Value validation: phase 1 evaluates required rules deterministically and validates multi-select values. Phase 2 must validate each repeater row and return stable path-specific errors such as `details.children[0].date_of_birth`.
 - Missing-field analysis: count hidden fields as not applicable; treat empty optional repeaters correctly; report required row/item gaps accurately.
-- Rendering: implement the safe AST/block grammar and escaped item values. Preserve all existing v1 rendering output.
+- Rendering: phase 1 renders multi-select labels as escaped text. Phase 2 must implement the safe AST/block grammar and escaped item values. Preserve all existing v1 rendering output.
 - Persistence and mappings: use existing JSONB `value_json` for a parent repeater value; ensure profile/case auto-mapping remains scalar and cannot overwrite details.
 - Case creation and supporting-document preparation: apply identical validation, conditional logic, and value semantics.
 - Translation: preserve keys, conditions and nested item definitions; translate labels/help text only.
-- Frontend: update the shared field review panel and both case creation and supporting-document flows to render repeaters, multi-selects, conditional visibility, and path-level errors. Keep v1 scalar rendering unchanged.
+- Frontend: phase 1 updates the shared primary-case missing-details panel and supporting-document creator for conditional required markers and multi-select inputs. Phase 2 must add repeaters and path-level errors. Keep v1 scalar rendering unchanged.
 - AI field detection: the model may suggest fields and repeaters, but the compiler must validate them against the source structure. Never accept an unverified repeater or condition from a model response as executable logic.
 
 ## Required test matrix
