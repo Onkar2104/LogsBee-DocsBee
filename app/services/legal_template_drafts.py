@@ -66,13 +66,9 @@ def _build_divorce_petition_draft(entry: dict) -> dict:
         if guidance:
             blocks.append(f"<p><em>{escape(guidance)}</em></p>")
         nonlocal paragraph_number
-        if kind == "repeater":
-            body = f"<strong>{escape(label)}:</strong> {{{{#each {key}}}}}"
-            for item in item_fields or []:
-                body += f"<p>{escape(item['label'])}: {{{{item.{item['key']}}}}}</p>"
-            body += "{{/each}}"
-        else:
-            body = f"<strong>{escape(label)}:</strong> {{{{{key}}}}}"
+        # Repeater values are rendered by the field renderer as one field value.
+        # Keep the document placeholder grammar simple and identical for all fields.
+        body = f"<strong>{escape(label)}:</strong> {{{{{key}}}}}"
         if number_pleadings:
             blocks.append(f"<p>{paragraph_number}. {body}</p>")
             paragraph_number += 1
