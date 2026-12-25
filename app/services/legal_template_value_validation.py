@@ -56,9 +56,29 @@ def _normalize_scalar(kind, options, value):
 
 def normalize_value(field, value):
     """Normalize a declared field; arrays are accepted only for multiselect fields."""
-    if field.field_type == "multiselect":
+    if field.field_type == "repeater":
         if value is None or value == []:
             return None
+        if not isinstance(value, list) or len(value) > field.max_items:
+            raise ValueError("Expected a bounded list of repeater rows")
+        if len(value) < field.min_items:
+            raise ValueError("Repeater has fewer than the minimum number of rows")
+        item_fields = {item.key: item for item in field.item_fields}
+        normalized_rows = []
+        for row in value:
+            if not isinstance(row, Mapping) or set(row) - set(item_fields):
+                raise ValueError("Repeater row contains undeclared fields")
+            normalized_row = {}
+            for key, item_field in item_fields.items():
+                try:
+                    normalized = _normalize_scalar(item_field.field_type, item_field.options, row.get(key))
+                except (ValueError, TypeError) as exc:
+                    raise ValueError(f"Invalid repeater item {key}: {exc}") from exc
+                if item_field.required and normalized is None:
+                    raise ValueError(f"Repeater item {key} is required")
+                normalized_row[key] = normalized
+            normalized_rows.append(normalized_row)
+        return normalized_rows
         if not isinstance(value, list) or len(value) > len(field.options):
             raise ValueError("Expected a bounded list of selected options")
         if any(not isinstance(item, str) for item in value):
