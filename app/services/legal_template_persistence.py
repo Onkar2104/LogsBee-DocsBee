@@ -28,7 +28,7 @@ def save_template_details(db, user, case_id, field_schema: dict, values: dict):
         raise HTTPException(422, "Undeclared input fields.")
     if any(fields[k].sensitive or k.startswith("case.") for k in values):
         raise HTTPException(422, "Use the protected field or case update workflow.")
-    validation = validate_values(field_schema, values)
+    validation = validate_values(field_schema, values, partial=True)
     if not validation["valid"]:
         raise HTTPException(422, validation["errors"])
     profile = {k: validation["values"][k] for k in values if k.startswith("client.")}
