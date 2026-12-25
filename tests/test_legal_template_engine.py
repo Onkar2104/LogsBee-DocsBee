@@ -285,3 +285,53 @@ def test_schema_v2_rejects_unknown_condition_reference():
                 }],
             }],
         })
+
+
+def test_missing_field_detection_includes_conditional_requirements():
+    s = {
+        "schema_version": 2,
+        "fields": [
+            {"key": "details.has_dependants", "label": "Dependants?", "field_type": "boolean"},
+            {
+                "key": "details.dependant_names",
+                "label": "Names of dependants",
+                "field_type": "textarea",
+                "required_when": [{
+                    "field": "details.has_dependants",
+                    "operator": "equals",
+                    "value": True,
+                }],
+            },
+        ],
+    }
+    result = detect_missing_fields(
+        "<p>{{details.has_dependants}} {{details.dependant_names}}</p>",
+        s,
+        {"details.has_dependants": True},
+    )
+    assert [field["key"] for field in result["missing_required_fields"]] == [
+        "details.dependant_names"
+    ]
+
+
+def test_preview_request_accepts_bounded_multi_select_values():
+    from uuid import UUID
+    from app.schemas.legal_template import TemplatePreviewRequest
+
+    request = TemplatePreviewRequest.model_validate({
+        "version_id": str(UUID(int=1)),
+        "values": {"details.reliefs": ["maintenance", "custody"]},
+    })
+    assert request.values["details.reliefs"] == ["maintenance", "custody"]
+
+
+def test_preview_request_rejects_oversized_multi_select_values():
+    from uuid import UUID
+    from pydantic import ValidationError
+    from app.schemas.legal_template import TemplatePreviewRequest
+
+    with pytest.raises(ValidationError):
+        TemplatePreviewRequest.model_validate({
+            "version_id": str(UUID(int=1)),
+            "values": {"details.reliefs": ["x" * 101]},
+        })
