@@ -158,3 +158,130 @@ def test_persistence_insert_without_commit(monkeypatch):
         c.account_id, c.client_id, c.id, "test", actor)
     db.flush.assert_called_once()
     db.commit.assert_not_called()
+
+
+def test_schema_v2_multiselect_validation_and_rendering():
+    s = {
+        "schema_version": 2,
+        "fields": [{
+            "key": "details.reliefs",
+            "label": "Reliefs sought",
+            "field_type": "multiselect",
+            "required": True,
+            "options": [
+                {"value": "maintenance", "label": "Maintenance"},
+                {"value": "custody", "label": "Child custody"},
+            ],
+        }],
+    }
+    checked = validate_values(s, {"details.reliefs": ["maintenance", "custody"]})
+    assert checked["valid"]
+    assert checked["values"]["details.reliefs"] == ["maintenance", "custody"]
+    rendered = render_template(
+        "<p>{{details.reliefs}}</p>", s, {"details.reliefs": ["maintenance", "custody"]}
+    )
+    assert rendered["content_html"] == "<p>Maintenance, Child custody</p>"
+
+
+@pytest.mark.parametrize("value", [
+    ["maintenance", "maintenance"],
+    ["not-an-option"],
+    [1],
+    "maintenance",
+])
+def test_schema_v2_multiselect_rejects_invalid_values(value):
+    s = {
+        "schema_version": 2,
+        "fields": [{
+            "key": "details.reliefs",
+            "label": "Reliefs sought",
+            "field_type": "multiselect",
+            "options": [{"value": "maintenance", "label": "Maintenance"}],
+        }],
+    }
+    assert not validate_values(s, {"details.reliefs": value})["valid"]
+
+
+def test_schema_v1_rejects_v2_multiselect():
+    from pydantic import ValidationError
+    from app.schemas.legal_template_fields import TemplateFieldSchema
+
+    with pytest.raises(ValidationError):
+        TemplateFieldSchema.model_validate({
+            "schema_version": 1,
+            "fields": [{
+                "key": "details.reliefs",
+                "label": "Reliefs",
+                "field_type": "multiselect",
+                "options": [{"value": "x", "label": "X"}],
+            }],
+        })
+
+
+def test_schema_v2_conditional_required_field():
+    s = {
+        "schema_version": 2,
+        "fields": [
+            {"key": "details.children_exist", "label": "Children?", "field_type": "boolean"},
+            {
+                "key": "details.children_count",
+                "label": "Number of children",
+                "field_type": "integer",
+                "required_when": [{
+                    "field": "details.children_exist",
+                    "operator": "equals",
+                    "value": True,
+                }],
+            },
+        ],
+    }
+    required = validate_values(s, {"details.children_exist": True})
+    assert required["valid"]
+    assert required["missing_required"] == ["details.children_count"]
+    assert not required["ready_to_finalize"]
+    not_required = validate_values(
+        s, {"details.children_exist": False}, finalize=True
+    )
+    assert not_required["valid"]
+    assert not not_required["missing_required"]
+
+
+def test_schema_v2_condition_is_not_empty():
+    s = {
+        "schema_version": 2,
+        "fields": [
+            {"key": "details.other_party_name", "label": "Other party", "field_type": "text"},
+            {
+                "key": "details.relationship",
+                "label": "Relationship",
+                "field_type": "text",
+                "required_when": [{
+                    "field": "details.other_party_name",
+                    "operator": "is_not_empty",
+                }],
+            },
+        ],
+    }
+    assert validate_values(s, {"details.other_party_name": "A"} )["missing_required"] == [
+        "details.relationship"
+    ]
+    assert validate_values(s, {"details.other_party_name": ""})["missing_required"] == []
+
+
+def test_schema_v2_rejects_unknown_condition_reference():
+    from pydantic import ValidationError
+    from app.schemas.legal_template_fields import TemplateFieldSchema
+
+    with pytest.raises(ValidationError):
+        TemplateFieldSchema.model_validate({
+            "schema_version": 2,
+            "fields": [{
+                "key": "details.relationship",
+                "label": "Relationship",
+                "field_type": "text",
+                "required_when": [{
+                    "field": "details.unknown",
+                    "operator": "is_not_empty",
+                }],
+            }],
+        })
