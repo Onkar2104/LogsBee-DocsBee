@@ -39,7 +39,7 @@ def _expand_repeaters(content_html, schema, values):
             def replace_item(item_match):
                 item_key = item_match.group(1)
                 item_field = allowed[item_key]
-                synthetic = f"details.__repeat_{len(fields)}"
+                synthetic = f"details.repeatitem{len(fields)}"
                 fields[synthetic] = item_field.model_copy(update={
                     "key": synthetic,
                     "field_type": "text" if item_field.field_type in {"select", "boolean", "date", "integer", "decimal"} else item_field.field_type,
