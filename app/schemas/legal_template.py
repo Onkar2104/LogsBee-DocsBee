@@ -16,7 +16,7 @@ TemplateStatus = Literal["draft", "in_review", "published", "archived"]
 ReviewStatus = Literal["draft", "pending_review", "approved"]
 Identifier = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")]
 Language = Annotated[str, Field(min_length=2, max_length=35)]
-InputValue = StrictStr | StrictBool | StrictInt | StrictFloat | None
+InputValue = StrictStr | StrictBool | StrictInt | StrictFloat | list[StrictStr] | None
 
 
 class TemplateRequest(BaseModel):
@@ -85,8 +85,15 @@ class TemplatePreviewRequest(TemplateRequest):
     @field_validator("values")
     @classmethod
     def limit_values(cls, values):
-        if any(len(key) > 150 or (isinstance(value, str) and len(value) > 20000)
-               for key, value in values.items()):
+        if any(
+            len(key) > 150
+            or (isinstance(value, str) and len(value) > 20000)
+            or (isinstance(value, list) and (
+                len(value) > 100
+                or any(not isinstance(item, str) or len(item) > 100 for item in value)
+            ))
+            for key, value in values.items()
+        ):
             raise ValueError("Preview input exceeds supported length")
         return values
 
