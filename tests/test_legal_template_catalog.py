@@ -174,5 +174,5 @@ def test_divorce_petition_v3_has_structured_conditional_pleadings():
     assert fields["details.documents_and_evidence"]["field_type"] == "repeater"
     assert "Section 19" in content
     assert "Section 23" in content
-    assert '<ol start="1">' in content
+    assert "<p>1. <strong>Date of marriage:" in content
     assert "Hindu Marriage Act, 1955" in draft["name"]
