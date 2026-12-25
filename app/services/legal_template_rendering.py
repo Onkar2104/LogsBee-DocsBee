@@ -1,10 +1,64 @@
 """Render validated template text without evaluating or injecting markup."""
 from html import escape
 from html.parser import HTMLParser
+import re
 
 from app.schemas.legal_template_fields import TemplateFieldSchema
 from app.services.legal_template_placeholders import TOKEN, validate_placeholders, safe_start_tag
 from app.services.legal_template_value_validation import validate_values
+
+
+
+_EACH_BLOCK = re.compile(
+    r"\\{\\{#each (details\\.[a-z][a-z0-9_]*)\\}\\}(.*?)\\{\\{/each\\}\\}",
+    re.DOTALL,
+)
+_ITEM_TOKEN = re.compile(r"\\{\\{item\\.([a-z][a-z0-9_]*)\\}\\}")
+
+
+def _expand_repeaters(content_html, schema, values):
+    """Expand validated, non-nested repeater blocks using escaped scalar placeholders."""
+    fields = {}
+    row_values = {}
+    repeater_fields = {
+        field.key: field for field in schema.fields if field.field_type == "repeater"
+    }
+
+    def expand(match):
+        key, body = match.groups()
+        field = repeater_fields.get(key)
+        if field is None:
+            raise ValueError("Unknown repeatable section")
+        rows = values.get(key) or []
+        allowed = {item.key: item for item in field.item_fields}
+        used = set(_ITEM_TOKEN.findall(body))
+        if used - set(allowed):
+            raise ValueError("Unknown repeater item placeholder")
+        output = []
+        for row_index, row in enumerate(rows):
+            def replace_item(item_match):
+                item_key = item_match.group(1)
+                item_field = allowed[item_key]
+                synthetic = f"details.__repeat_{len(fields)}"
+                fields[synthetic] = item_field.model_copy(update={
+                    "key": synthetic,
+                    "field_type": "text" if item_field.field_type in {"select", "boolean", "date", "integer", "decimal"} else item_field.field_type,
+                })
+                value = row.get(item_key)
+                if value is not None:
+                    if item_field.field_type == "select":
+                        value = next(option.label for option in item_field.options if option.value == value)
+                    elif item_field.field_type == "boolean":
+                        value = "Yes" if value else "No"
+                    row_values[synthetic] = value
+                return "{{" + synthetic + "}}"
+            output.append(_ITEM_TOKEN.sub(replace_item, body))
+        return "".join(output)
+
+    expanded = _EACH_BLOCK.sub(expand, content_html)
+    if "{{#each " in expanded or "{{/each}}" in expanded or "{{item." in expanded:
+        raise ValueError("Malformed repeatable section")
+    return expanded, fields, row_values
 
 
 class _Renderer(HTMLParser):
@@ -49,9 +103,10 @@ def render_template(content_html: str, field_schema: dict, values, *,
                     finalize=False, required_when=()) -> dict:
     """Return rendered HTML or structured validation errors, never partial invalid HTML."""
     validate_placeholders(content_html, field_schema)
-    if "{{#each " in content_html or "{{/each}}" in content_html:
-        raise ValueError("Repeatable-section rendering is not enabled yet")
     schema = TemplateFieldSchema.model_validate(field_schema)
+    content_html, repeater_fields, repeater_values = _expand_repeaters(
+        content_html, schema, values
+    )
     validation = validate_values(field_schema, values, finalize=finalize,
                                  required_when=required_when)
     if not validation["valid"]:
@@ -59,7 +114,9 @@ def render_template(content_html: str, field_schema: dict, values, *,
                 "missing_required": validation["missing_required"],
                 "ready_to_finalize": False}
     fields = {field.key: field for field in schema.fields}
-    renderer = _Renderer(fields, validation["values"], set(validation["missing_required"]))
+    fields.update(repeater_fields)
+    render_values = {**validation["values"], **repeater_values}
+    renderer = _Renderer(fields, render_values, set(validation["missing_required"]))
     renderer.feed(content_html)
     renderer.close()
     rendered = "".join(renderer.parts)
