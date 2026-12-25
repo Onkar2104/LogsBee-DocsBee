@@ -4,7 +4,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-FieldType = Literal["text", "textarea", "date", "integer", "decimal", "select", "boolean", "address"]
+FieldType = Literal[
+    "text", "textarea", "date", "integer", "decimal", "select",
+    "boolean", "address", "multiselect",
+]
 PROFILE_FIELDS = {
     "client.full_name": "text",
     "client.phone_number": "text",
@@ -29,6 +32,22 @@ class TemplateFieldOption(BaseModel):
     label: str = Field(min_length=1, max_length=200)
 
 
+class TemplateFieldCondition(BaseModel):
+    """A bounded comparison against another declared, non-sensitive scalar field."""
+    model_config = ConfigDict(extra="forbid")
+    field: str = Field(min_length=1, max_length=150)
+    operator: Literal["equals", "not_equals", "is_empty", "is_not_empty"]
+    value: str | bool | int | float | None = None
+
+    @model_validator(mode="after")
+    def validate_operand(self):
+        if self.operator in {"equals", "not_equals"} and self.value is None:
+            raise ValueError("Comparison conditions require a value")
+        if self.operator in {"is_empty", "is_not_empty"} and self.value is not None:
+            raise ValueError("Empty checks cannot include a comparison value")
+        return self
+
+
 class TemplateField(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: str = Field(min_length=1, max_length=150)
@@ -38,6 +57,7 @@ class TemplateField(BaseModel):
     sensitive: bool = False
     help_text: str | None = Field(default=None, max_length=500)
     options: list[TemplateFieldOption] = Field(default_factory=list, max_length=100)
+    required_when: list[TemplateFieldCondition] = Field(default_factory=list, max_length=10)
 
     @model_validator(mode="after")
     def validate_definition(self):
@@ -49,23 +69,51 @@ class TemplateField(BaseModel):
             raise ValueError("Unsupported template field key")
         if any(part in self.key.lower() for part in ("aadhaar", "aadhar", "uidai")):
             raise ValueError("Aadhaar fields require a separate authorized workflow")
-        if self.field_type == "select":
+        if self.field_type in {"select", "multiselect"}:
             if not self.options or len({o.value for o in self.options}) != len(self.options):
-                raise ValueError("Select fields require unique options")
+                raise ValueError("Selection fields require unique options")
         elif self.options:
-            raise ValueError("Only select fields may define options")
+            raise ValueError("Only selection fields may define options")
+        if self.field_type == "multiselect" and self.key in known:
+            raise ValueError("Profile and case source fields cannot be multi-select")
+        if self.required_when and self.key in known:
+            raise ValueError("Conditional requirements are only supported for case details")
+        if self.sensitive and self.required_when:
+            raise ValueError("Sensitive fields cannot be used in conditional requirements")
         return self
 
 
 class TemplateFieldSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 1
     fields: list[TemplateField] = Field(max_length=200)
 
     @model_validator(mode="after")
-    def validate_unique_keys(self):
+    def validate_unique_keys_and_conditions(self):
         if len({field.key for field in self.fields}) != len(self.fields):
             raise ValueError("Duplicate template field keys")
+        fields = {field.key: field for field in self.fields}
+        for target in self.fields:
+            if self.schema_version == 1 and (
+                target.field_type == "multiselect" or target.required_when
+            ):
+                raise ValueError("Advanced field definitions require schema version 2")
+            for condition in target.required_when:
+                source = fields.get(condition.field)
+                if source is None or source.key == target.key:
+                    raise ValueError("Conditional requirement references an unknown field")
+                if source.sensitive or source.field_type in {"multiselect"}:
+                    raise ValueError("Condition source must be a non-sensitive scalar field")
+                if condition.operator in {"equals", "not_equals"}:
+                    value = condition.value
+                    if source.field_type == "boolean" and type(value) is not bool:
+                        raise ValueError("Boolean condition requires a boolean value")
+                    if source.field_type in {"integer"} and type(value) is not int:
+                        raise ValueError("Integer condition requires an integer value")
+                    if source.field_type in {"text", "textarea", "address", "select"} and not isinstance(value, str):
+                        raise ValueError("Text condition requires a string value")
+                    if source.field_type == "date" and not isinstance(value, str):
+                        raise ValueError("Date condition requires an ISO date string")
+                    if source.field_type == "decimal" and type(value) not in (str, int, float):
+                        raise ValueError("Decimal condition requires a numeric value")
         return self
-
-
