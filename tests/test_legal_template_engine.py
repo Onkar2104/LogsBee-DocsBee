@@ -335,3 +335,72 @@ def test_preview_request_rejects_oversized_multi_select_values():
             "version_id": str(UUID(int=1)),
             "values": {"details.reliefs": ["x" * 101]},
         })
+
+
+def _repeater_schema():
+    return {
+        "schema_version": 2,
+        "fields": [{
+            "key": "details.children",
+            "label": "Children",
+            "field_type": "repeater",
+            "min_items": 0,
+            "max_items": 3,
+            "item_fields": [
+                {"key": "name", "label": "Name", "field_type": "text", "required": True},
+                {"key": "date_of_birth", "label": "Date of birth", "field_type": "date"},
+            ],
+        }],
+    }
+
+
+def test_schema_v2_repeater_rows_validate_and_normalize():
+    schema = _repeater_schema()
+    checked = validate_values(schema, {"details.children": [
+        {"name": "  Asha  ", "date_of_birth": "2015-01-02"},
+        {"name": "Ravi"},
+    ]})
+    assert checked["valid"]
+    assert checked["values"]["details.children"] == [
+        {"name": "Asha", "date_of_birth": "2015-01-02"},
+        {"name": "Ravi", "date_of_birth": None},
+    ]
+
+
+def test_schema_v2_repeater_rejects_missing_required_nested_item():
+    checked = validate_values(_repeater_schema(), {
+        "details.children": [{"date_of_birth": "2015-01-02"}]
+    })
+    assert not checked["valid"]
+    assert "details.children" in checked["errors"]
+
+
+def test_schema_v2_repeater_enforces_row_limit_and_unknown_keys():
+    schema = _repeater_schema()
+    too_many = validate_values(schema, {"details.children": [
+        {"name": "A"}, {"name": "B"}, {"name": "C"}, {"name": "D"}
+    ]})
+    unknown = validate_values(schema, {"details.children": [{"name": "A", "secret": "x"}]})
+    assert not too_many["valid"]
+    assert not unknown["valid"]
+
+
+def test_schema_v2_repeater_template_block_is_validated():
+    from app.services.legal_template_placeholders import validate_placeholders
+    schema = _repeater_schema()
+    content = "<p>Children:</p>{{#each details.children}}<p>{{item.name}}</p>{{/each}}"
+    assert validate_placeholders(content, schema) == []
+    with pytest.raises(ValueError):
+        validate_placeholders(
+            "{{#each details.children}}<p>{{item.unknown}}</p>{{/each}}", schema
+        )
+
+
+def test_repeater_rendering_fails_closed_until_safe_block_renderer_exists():
+    from app.services.legal_template_rendering import render_template
+    with pytest.raises(ValueError, match="not enabled yet"):
+        render_template(
+            "{{#each details.children}}<p>{{item.name}}</p>{{/each}}",
+            _repeater_schema(),
+            {"details.children": [{"name": "A"}]},
+        )
