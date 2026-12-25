@@ -104,15 +104,15 @@ def render_template(content_html: str, field_schema: dict, values, *,
     """Return rendered HTML or structured validation errors, never partial invalid HTML."""
     validate_placeholders(content_html, field_schema)
     schema = TemplateFieldSchema.model_validate(field_schema)
-    content_html, repeater_fields, repeater_values = _expand_repeaters(
-        content_html, schema, values
-    )
     validation = validate_values(field_schema, values, finalize=finalize,
                                  required_when=required_when)
     if not validation["valid"]:
         return {"content_html": None, "errors": validation["errors"],
                 "missing_required": validation["missing_required"],
                 "ready_to_finalize": False}
+    content_html, repeater_fields, repeater_values = _expand_repeaters(
+        content_html, schema, validation["values"]
+    )
     fields = {field.key: field for field in schema.fields}
     fields.update(repeater_fields)
     render_values = {**validation["values"], **repeater_values}
