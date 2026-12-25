@@ -613,14 +613,16 @@ def test_divorce_petition_system_draft_has_declared_fields_and_pleading_sections
     ):
         assert f"<h2>{heading}</h2>" in content
 
-    assert validate_placeholders(content, draft["field_schema"]) == []
+    # The validator returns the distinct placeholders it successfully validates.
+    validated_keys = set(validate_placeholders(content, draft["field_schema"]))
     field_keys = {field["key"] for field in draft["field_schema"]["fields"]}
+    assert validated_keys == field_keys
     assert {
         "case.court_name",
         "case.case_number",
         "client.full_name",
         "details.marriage_date",
         "details.jurisdiction_facts",
-        "details.grounds_of_petition",
+        "details.ground_cruelty_pleaded",
         "details.final_reliefs",
     } <= field_keys
