@@ -78,3 +78,34 @@ def test_partial_index_predicate_is_literal():
     assert "ON CONFLICT (template_key) WHERE template_scope = 'system'" in str(
         statement.compile(dialect=postgresql.dialect())
     )
+
+
+def test_changed_system_draft_is_appended_without_mutating_existing_versions():
+    from unittest.mock import Mock
+    from app.services.legal_template_seed import add_changed_draft_versions
+
+    template_id = uuid.uuid4()
+    template = SimpleNamespace(id=template_id)
+    existing = SimpleNamespace(version_number=1, content_html="<p>Old</p>",
+                               field_schema={"schema_version": 1, "fields": []},
+                               review_status="approved", published_at=object())
+    draft = {
+        "template_key": "family-matrimonial-law:divorce-petition-draft:primary",
+        "content_html": "<p>New</p>",
+        "field_schema": {"schema_version": 1, "fields": []},
+    }
+    db = Mock()
+    db.scalar.return_value = template
+    db.scalars.return_value.all.return_value = [existing]
+
+    counts = add_changed_draft_versions(db, [draft])
+
+    assert counts == {"versions_created": 1, "versions_unchanged": 0, "templates_missing": 0}
+    added = db.add.call_args.args[0]
+    assert added.template_id == template_id
+    assert added.version_number == 2
+    assert added.review_status == "draft"
+    assert added.published_at is None
+    assert existing.content_html == "<p>Old</p>"
+    assert existing.published_at is not None
+    db.flush.assert_called_once()
