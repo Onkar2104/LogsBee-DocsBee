@@ -426,6 +426,26 @@ def test_repeater_rendering_empty_rows_and_rejects_malformed_blocks():
         )
 
 
+def test_partial_validation_checks_only_submitted_fields():
+    schema = _repeater_schema()
+    schema["fields"][0]["min_items"] = 1
+    # Unrelated required fields are not part of this partial persistence update.
+    schema["fields"].append({
+        "key": "details.address", "label": "Address", "field_type": "text", "required": True,
+    })
+    checked = validate_values(schema, {"details.children": [{"name": "Asha"}]}, partial=True)
+    assert checked["valid"]
+    assert checked["values"]["details.children"] == [{"name": "Asha", "date_of_birth": None}]
+
+
+def test_partial_validation_still_enforces_submitted_repeater_constraints():
+    schema = _repeater_schema()
+    schema["fields"][0]["min_items"] = 1
+    checked = validate_values(schema, {"details.children": []}, partial=True)
+    assert not checked["valid"]
+    assert "details.children" in checked["errors"]
+
+
 def test_repeater_enforces_minimum_rows_for_missing_and_empty_values():
     schema = _repeater_schema()
     schema["fields"][0]["min_items"] = 1
