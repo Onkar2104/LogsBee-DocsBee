@@ -396,11 +396,31 @@ def test_schema_v2_repeater_template_block_is_validated():
         )
 
 
-def test_repeater_rendering_fails_closed_until_safe_block_renderer_exists():
-    from app.services.legal_template_rendering import render_template
-    with pytest.raises(ValueError, match="not enabled yet"):
+def test_repeater_rendering_expands_rows_and_escapes_values():
+    rendered = render_template(
+        "<h2>Children</h2>{{#each details.children}}<p>{{item.name}} - {{item.date_of_birth}}</p>{{/each}}",
+        _repeater_schema(),
+        {"details.children": [
+            {"name": "Asha <script>", "date_of_birth": "2015-01-02"},
+            {"name": "Ravi", "date_of_birth": None},
+        ]},
+    )
+    assert rendered["content_html"] == (
+        "<h2>Children</h2><p>Asha &lt;script&gt; - 2015-01-02</p>"
+        "<p>Ravi - [Not provided: Date of birth]</p>"
+    )
+
+
+def test_repeater_rendering_empty_rows_and_rejects_malformed_blocks():
+    rendered = render_template(
+        "{{#each details.children}}<p>{{item.name}}</p>{{/each}}",
+        _repeater_schema(),
+        {"details.children": []},
+    )
+    assert rendered["content_html"] == ""
+    with pytest.raises(ValueError):
         render_template(
-            "{{#each details.children}}<p>{{item.name}}</p>{{/each}}",
+            "{{#each details.children}}<p>{{item.name}}</p>",
             _repeater_schema(),
             {"details.children": [{"name": "A"}]},
         )
