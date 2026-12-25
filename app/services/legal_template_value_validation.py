@@ -57,7 +57,7 @@ def _normalize_scalar(kind, options, value):
 def normalize_value(field, value):
     """Normalize a declared field; arrays are accepted only for multiselect fields."""
     if field.field_type == "multiselect":
-        if value is None:
+        if value is None or value == []:
             return None
         if not isinstance(value, list) or len(value) > len(field.options):
             raise ValueError("Expected a bounded list of selected options")
