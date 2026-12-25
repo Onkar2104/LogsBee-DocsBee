@@ -145,6 +145,7 @@ def _build_divorce_petition_draft(entry: dict) -> dict:
         required_when=condition("details.ground_other_pleaded"))
 
     blocks.append("<h2>JURISDICTION AND CAUSE OF ACTION</h2>")
+    blocks.append("<p>The Petitioner pleads territorial jurisdiction under Section 19 of the Hindu Marriage Act, 1955, on the specific statutory basis selected below and supported by the facts stated in this petition. Counsel must verify the applicable clause and territorial facts before filing.</p>")
     add("details.jurisdiction_basis", "Territorial jurisdiction basis relied upon", "select", True,
         options=[
             {"value": "marriage_solemnised", "label": "Marriage solemnised within jurisdiction"},
