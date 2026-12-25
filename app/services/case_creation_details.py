@@ -26,7 +26,7 @@ class CaseCreationDetails:
         if any(k not in fields or not k.startswith("details.") or fields[k].sensitive
                for k in values):
             raise HTTPException(422, "Unsupported initial case detail.")
-        checked = validate_values(field_schema, values)
+        checked = validate_values(field_schema, values, partial=True)
         if not checked["valid"]:
             raise HTTPException(422, checked["errors"])
         existing = db.scalar(select(CaseTemplateDetail.id).where(
