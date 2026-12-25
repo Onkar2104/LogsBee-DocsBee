@@ -424,3 +424,51 @@ def test_repeater_rendering_empty_rows_and_rejects_malformed_blocks():
             _repeater_schema(),
             {"details.children": [{"name": "A"}]},
         )
+
+
+def test_repeater_enforces_minimum_rows_for_missing_and_empty_values():
+    schema = _repeater_schema()
+    schema["fields"][0]["min_items"] = 1
+    for value in (None, []):
+        result = validate_values(schema, {"details.children": value})
+        assert not result["valid"]
+        assert "details.children" in result["errors"]
+
+
+def test_repeater_rejects_excessively_long_nested_text():
+    schema = _repeater_schema()
+    result = validate_values(schema, {
+        "details.children": [{"name": "A" * 2001, "date_of_birth": None}]
+    })
+    assert not result["valid"]
+    assert "details.children" in result["errors"]
+
+
+def test_repeater_multiple_sections_keep_values_isolated():
+    schema = {
+        "schema_version": 2,
+        "fields": [
+            {
+                "key": "details.children",
+                "label": "Children",
+                "field_type": "repeater",
+                "item_fields": [{"key": "name", "label": "Child", "field_type": "text"}],
+            },
+            {
+                "key": "details.witnesses",
+                "label": "Witnesses",
+                "field_type": "repeater",
+                "item_fields": [{"key": "name", "label": "Witness", "field_type": "text"}],
+            },
+        ],
+    }
+    rendered = render_template(
+        "{{#each details.children}}<p>{{item.name}}</p>{{/each}}"
+        "{{#each details.witnesses}}<strong>{{item.name}}</strong>{{/each}}",
+        schema,
+        {
+            "details.children": [{"name": "Child A"}],
+            "details.witnesses": [{"name": "Witness B"}],
+        },
+    )
+    assert rendered["content_html"] == "<p>Child A</p><strong>Witness B</strong>"
