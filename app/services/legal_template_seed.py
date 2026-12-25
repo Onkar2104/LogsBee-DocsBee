@@ -67,6 +67,24 @@ def seed_system_templates(db, drafts=None):
 
 
 
+def _existing_version_matches_draft(db, template, version, draft):
+    """Compare canonical repository content when a system version is externalized."""
+    content_html = version.content_html
+    if (
+        template.template_scope == "system"
+        and getattr(version, "fallback_created_at", None) is None
+        and getattr(version, "repository_content_path", None)
+        and getattr(version, "canonical_content_sha256", None)
+    ):
+        from app.services.template_content_storage import TemplateContentStorage
+
+        content_html = TemplateContentStorage.resolve(db, template, version)["content_html"]
+    return (
+        content_html == draft["content_html"]
+        and version.field_schema == draft["field_schema"]
+    )
+
+
 def add_changed_draft_versions(db, drafts=None):
     """Append changed draft versions without mutating any existing version.
 
@@ -89,8 +107,7 @@ def add_changed_draft_versions(db, drafts=None):
             LegalTemplateVersion.language_code == "en",
         ).with_for_update()).all()
         if any(
-            version.content_html == draft["content_html"]
-            and version.field_schema == draft["field_schema"]
+            _existing_version_matches_draft(db, template, version, draft)
             for version in versions
         ):
             counts["versions_unchanged"] += 1
