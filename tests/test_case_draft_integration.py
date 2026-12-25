@@ -170,3 +170,64 @@ def test_template_document_is_also_in_home_and_case(pg):
         assert doc.content == "<p>Template text</p>"
         assert [item.id for item in DocumentAssociationService.list(db, user, client_id, result.id, 1, 10)["items"]] == [doc.id]
         assert [item["id"] for item in DocumentService.list_for_user(db, user, "unused")["items"]] == [doc.id]
+
+
+def test_template_case_creation_persists_and_renders_repeater_rows(pg):
+    with Session(pg) as db:
+        user, client_id = seed(db)
+        owner = UUID(user.id)
+        category, case_type = "family-matrimonial-law", "divorce-petition-draft"
+        schema = {
+            "schema_version": 2,
+            "fields": [{
+                "key": "details.children",
+                "label": "Children",
+                "field_type": "repeater",
+                "min_items": 0,
+                "max_items": 5,
+                "item_fields": [
+                    {"key": "name", "label": "Name", "field_type": "text", "required": True},
+                    {"key": "date_of_birth", "label": "Date of birth", "field_type": "date"},
+                ],
+            }],
+        }
+        template = LegalTemplate(name="Repeater template", template_key="test-repeater-template",
+            template_scope="system", template_kind="primary", legal_category=category,
+            case_type=case_type, document_type=case_type, status="published")
+        db.add(template)
+        db.flush()
+        now = datetime.now(timezone.utc)
+        version = LegalTemplateVersion(template_id=template.id, version_number=1, language_code="en",
+            content_html="<h2>Children</h2>{{#each details.children}}<p>{{item.name}} - {{item.date_of_birth}}</p>{{/each}}",
+            field_schema=schema, review_status="approved", reviewed_by=owner,
+            reviewed_at=now, published_at=now)
+        db.add(version)
+        db.commit()
+
+        result = AtomicCaseCreation.create(db, user, client_id,
+            CaseCreationRequest(
+                case_title="Repeater case", case_type=case_type, legal_category=category,
+                template={
+                    "template_id": template.id,
+                    "version_id": version.id,
+                    "mode": "finalize",
+                    "values": {"details.children": [
+                        {"name": "Asha <script>", "date_of_birth": "2015-01-02"},
+                        {"name": "Ravi"},
+                    ]},
+                },
+            ), "unused")
+
+        rows = db.query(CaseTemplateDetail).filter_by(case_id=result.id).all()
+        assert len(rows) == 1
+        assert rows[0].field_key == "details.children"
+        assert rows[0].value_json == [
+            {"name": "Asha <script>", "date_of_birth": "2015-01-02"},
+            {"name": "Ravi", "date_of_birth": None},
+        ]
+        document = db.get(Document, result.primary_document_id)
+        assert document.content == (
+            "<h2>Children</h2><p>Asha &lt;script&gt; - 2015-01-02</p>"
+            "<p>Ravi - [Not provided: Date of birth]</p>"
+        )
+        assert result.template_completion_status == "finalized"
