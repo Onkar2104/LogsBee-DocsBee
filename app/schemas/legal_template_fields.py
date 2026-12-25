@@ -1,5 +1,7 @@
 """Declarative field definitions for legal drafting templates."""
 import re
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -112,8 +114,19 @@ class TemplateFieldSchema(BaseModel):
                         raise ValueError("Integer condition requires an integer value")
                     if source.field_type in {"text", "textarea", "address", "select"} and not isinstance(value, str):
                         raise ValueError("Text condition requires a string value")
-                    if source.field_type == "date" and not isinstance(value, str):
-                        raise ValueError("Date condition requires an ISO date string")
-                    if source.field_type == "decimal" and type(value) not in (str, int, float):
-                        raise ValueError("Decimal condition requires a numeric value")
+                    if source.field_type == "date":
+                        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+                            raise ValueError("Date condition requires an ISO date string")
+                        date.fromisoformat(value)
+                    if source.field_type == "select" and value not in {option.value for option in source.options}:
+                        raise ValueError("Condition value must match a declared selection option")
+                    if source.field_type == "decimal":
+                        if type(value) not in (str, int, float):
+                            raise ValueError("Decimal condition requires a numeric value")
+                        try:
+                            number = Decimal(str(value))
+                        except InvalidOperation:
+                            raise ValueError("Decimal condition requires a numeric value") from None
+                        if not number.is_finite():
+                            raise ValueError("Decimal condition requires a finite numeric value")
         return self
