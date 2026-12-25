@@ -246,6 +246,28 @@ def test_schema_v2_conditional_required_field():
     assert not not_required["missing_required"]
 
 
+def test_schema_v2_not_equals_condition_ignores_empty_source():
+    s = {
+        "schema_version": 2,
+        "fields": [
+            {"key": "details.payment_type", "label": "Payment type", "field_type": "select",
+             "options": [{"value": "cash", "label": "Cash"}, {"value": "cheque", "label": "Cheque"}]},
+            {"key": "details.cheque_number", "label": "Cheque number", "field_type": "text",
+             "required_when": [{"field": "details.payment_type", "operator": "not_equals", "value": "cash"}]},
+        ],
+    }
+    unanswered = validate_values(s, {})
+    assert unanswered["valid"]
+    assert unanswered["missing_required"] == []
+
+    cash = validate_values(s, {"details.payment_type": "cash"}, finalize=True)
+    assert cash["valid"]
+
+    cheque = validate_values(s, {"details.payment_type": "cheque"})
+    assert cheque["valid"]
+    assert cheque["missing_required"] == ["details.cheque_number"]
+
+
 def test_schema_v2_condition_is_not_empty():
     s = {
         "schema_version": 2,
