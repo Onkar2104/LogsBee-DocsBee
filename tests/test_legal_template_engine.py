@@ -438,6 +438,21 @@ def test_partial_validation_checks_only_submitted_fields():
     assert checked["values"]["details.children"] == [{"name": "Asha", "date_of_birth": None}]
 
 
+def test_partial_validation_does_not_evaluate_unsubmitted_condition_sources():
+    schema = {
+        "schema_version": 2,
+        "fields": [
+            {"key": "details.has_children", "label": "Has children", "field_type": "boolean"},
+            {"key": "details.children", "label": "Children", "field_type": "repeater",
+             "min_items": 0, "max_items": 3,
+             "item_fields": [{"key": "name", "label": "Name", "field_type": "text", "required": True}],
+             "required_when": [{"field": "details.has_children", "operator": "equals", "value": True}]},
+        ],
+    }
+    checked = validate_values(schema, {"details.children": [{"name": "Asha"}]}, partial=True)
+    assert checked["valid"]
+
+
 def test_partial_validation_still_enforces_submitted_repeater_constraints():
     schema = _repeater_schema()
     schema["fields"][0]["min_items"] = 1
