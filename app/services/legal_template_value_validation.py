@@ -7,10 +7,9 @@ from collections.abc import Mapping
 from app.schemas.legal_template_fields import TemplateFieldSchema
 
 
-def normalize_value(field, value):
+def _normalize_scalar(kind, options, value):
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
-    kind = field.field_type
     if kind in {"text", "textarea", "address", "select"}:
         if not isinstance(value, str):
             raise ValueError("Expected text")
@@ -18,7 +17,7 @@ def normalize_value(field, value):
         limit = 20000 if kind == "textarea" else 2000
         if len(value) > limit:
             raise ValueError("Text exceeds maximum length")
-        if kind == "select" and value not in {o.value for o in field.options}:
+        if kind == "select" and value not in {o.value for o in options}:
             raise ValueError("Invalid option")
         return value
     if kind == "boolean":
@@ -55,23 +54,64 @@ def normalize_value(field, value):
     raise ValueError("Unsupported field type")
 
 
+def normalize_value(field, value):
+    """Normalize a declared field; arrays are accepted only for multiselect fields."""
+    if field.field_type == "multiselect":
+        if value is None:
+            return None
+        if not isinstance(value, list) or len(value) > len(field.options):
+            raise ValueError("Expected a bounded list of selected options")
+        if any(not isinstance(item, str) for item in value):
+            raise ValueError("Selected options must be strings")
+        if len(set(value)) != len(value):
+            raise ValueError("Duplicate selected options are not allowed")
+        allowed = {option.value for option in field.options}
+        if set(value) - allowed:
+            raise ValueError("Invalid selection option")
+        return value
+    return _normalize_scalar(field.field_type, field.options, value)
+
+
+def _condition_matches(condition, fields, values, errors):
+    source = condition.field
+    if source in errors:
+        return False
+    value = values.get(source)
+    if condition.operator == "is_empty":
+        return value is None
+    if condition.operator == "is_not_empty":
+        return value is not None
+    expected = _normalize_scalar(fields[source].field_type, fields[source].options,
+                                  condition.value)
+    if condition.operator == "equals":
+        return value == expected
+    return value != expected
+
+
 def validate_values(field_schema: dict, values: Mapping, *, finalize=False,
                     required_when=()) -> dict:
-    """Rules are trusted declarations: target, source, equals. No expressions."""
+    """Validate v1/v2 values and evaluate only schema-declared bounded conditions."""
     schema = TemplateFieldSchema.model_validate(field_schema)
     fields = {f.key: f for f in schema.fields}
-    normalized = {}
-    errors = {}
     if set(values) - set(fields):
         raise ValueError("Undeclared input fields")
+    normalized = {}
+    errors = {}
     for key, field in fields.items():
         try:
             if field.sensitive and values.get(key) is not None:
                 raise ValueError("Protected field resolver required")
             normalized[key] = normalize_value(field, values.get(key))
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             errors[key] = str(exc)
     required = {f.key for f in schema.fields if f.required}
+    for field in schema.fields:
+        if field.key in errors:
+            continue
+        if any(_condition_matches(rule, fields, normalized, errors)
+               for rule in field.required_when):
+            required.add(field.key)
+    # Retain the legacy trusted-call contract for existing v1 callers.
     for rule in required_when:
         if set(rule) != {"target", "source", "equals"}:
             raise ValueError("Invalid conditional rule")
