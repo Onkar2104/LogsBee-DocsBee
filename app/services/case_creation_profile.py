@@ -31,7 +31,7 @@ class CaseCreationProfile:
         CaseService.require_active(client)
         schema = TemplateFieldSchema.model_validate(field_schema)
         fields = {f.key: f for f in schema.fields}
-        safe_schema = {"schema_version": 1, "fields": [
+        safe_schema = {"schema_version": schema.schema_version, "fields": [
             f.model_dump(mode="json") for f in schema.fields if not f.sensitive]}
         existing = map_client_fields(client, safe_schema, account_id=account_id)
         changes = {}
