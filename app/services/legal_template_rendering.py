@@ -68,7 +68,7 @@ def _expand_repeaters(content_html, schema, values):
                         break
                 fields[synthetic] = item_field.model_copy(update={
                     "key": synthetic,
-                    "field_type": "text" if item_field.field_type in {"select", "boolean", "date", "integer", "decimal"} else item_field.field_type,
+                    "field_type": "text" if item_field.field_type in {"select", "boolean", "integer", "decimal"} else item_field.field_type,
                 })
                 value = row.get(item_key)
                 if value is not None:
@@ -112,7 +112,14 @@ class _Renderer(HTMLParser):
             field = self.fields[key]
             value = self.values.get(key)
             if value is None:
-                value = "[" + ("Required: " if key in self.required else "Not provided: ") + field.label + "]"
+                if field.date_format is not None and key not in self.required and not field.required:
+                    value = ""
+                else:
+                    value = "[" + ("Required: " if key in self.required else "Not provided: ") + field.label + "]"
+            elif field.date_format == "DD-MM-YYYY":
+                # The value has already been validated as a calendar date in YYYY-MM-DD.
+                year, month, day = value.split("-")
+                value = f"{day}-{month}-{year}"
             elif field.field_type == "select":
                 value = next(option.label for option in field.options if option.value == value)
             elif field.field_type == "boolean":

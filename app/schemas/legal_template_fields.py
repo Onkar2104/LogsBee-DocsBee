@@ -10,6 +10,7 @@ FieldType = Literal[
     "text", "textarea", "date", "integer", "decimal", "select",
     "boolean", "address", "multiselect", "repeater",
 ]
+DateDisplayFormat = Literal["DD-MM-YYYY"]
 PROFILE_FIELDS = {
     "client.full_name": "text",
     "client.phone_number": "text",
@@ -59,9 +60,12 @@ class TemplateRepeaterItemField(BaseModel):
     required: bool = False
     help_text: str | None = Field(default=None, max_length=500)
     options: list[TemplateFieldOption] = Field(default_factory=list, max_length=50)
+    date_format: DateDisplayFormat | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_item_options(self):
+        if self.date_format is not None and self.field_type != "date":
+            raise ValueError("Date display format requires a date field")
         if self.field_type == "select":
             if not self.options or len({o.value for o in self.options}) != len(self.options):
                 raise ValueError("Repeater selection fields require unique options")
@@ -83,9 +87,12 @@ class TemplateField(BaseModel):
     min_items: int = Field(default=0, ge=0, le=20)
     max_items: int = Field(default=10, ge=1, le=20)
     item_fields: list[TemplateRepeaterItemField] = Field(default_factory=list, max_length=20)
+    date_format: DateDisplayFormat | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_definition(self):
+        if self.date_format is not None and self.field_type != "date":
+            raise ValueError("Date display format requires a date field")
         known = PROFILE_FIELDS | CASE_FIELDS
         if self.key in known:
             if self.field_type != known[self.key]:

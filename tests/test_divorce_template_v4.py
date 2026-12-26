@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from app.schemas.case import CaseCreationRequest
+from app.schemas.legal_template_fields import TemplateFieldSchema
 from app.services import case_primary_document
 from app.services.case_creation_preview import CaseCreationPreview
 from app.services.case_primary_document import CasePrimaryDocument
@@ -107,7 +108,7 @@ def test_wizard_field_lists_include_all_divorce_fields_and_repeater_items(divorc
     active_choices = {"details.registration_status": "registered", "details.has_children": "yes"}
     result = detect_missing_fields(html, schema, active_choices)
     all_fields = result["available_fields"] + result["missing_required_fields"] + result["missing_optional_fields"]
-    assert result["total_fields"] == len(all_fields) == 52
+    assert result["total_fields"] == len(all_fields) == 50
     assert {field["key"] for field in all_fields} == {field["key"] for field in schema["fields"]}
 
     repeaters = {
@@ -119,12 +120,14 @@ def test_wizard_field_lists_include_all_divorce_fields_and_repeater_items(divorc
         "details.registration_details": ["date", "place"],
         "details.children_details": ["name", "dob", "residing_with"],
         "details.cruelty_incidents": ["date", "description"],
+        "details.reconciliation_attempts": ["date", "particulars"],
+        "details.prior_litigation_details": ["date", "particulars"],
     }
     assert {field["key"] for field in result["missing_required_fields"]} & repeaters.keys() == {
         "details.registration_details", "details.children_details",
     }
     assert {field["key"] for field in result["missing_optional_fields"]} & repeaters.keys() == {
-        "details.cruelty_incidents",
+        "details.cruelty_incidents", "details.reconciliation_attempts", "details.prior_litigation_details",
     }
 
     inactive = detect_missing_fields(
@@ -143,6 +146,8 @@ def test_wizard_field_lists_include_all_divorce_fields_and_repeater_items(divorc
             {"date": "2024-01-01", "description": "First incident"},
             {"date": "2024-02-02", "description": "Second incident"},
         ],
+        "details.reconciliation_attempts": [{"particulars": "Mediation took place."}],
+        "details.prior_litigation_details": [{"particulars": "Test case reference and status."}],
     }
     filled = detect_missing_fields(html, schema, values)
     assert {field["key"] for field in filled["available_fields"]} & repeaters.keys() == repeaters.keys()
@@ -212,9 +217,7 @@ def complete_values():
         "details.court_fee_amount": "100",
         "details.filing_place": "Test district",
         "details.verification_place": "Test district",
-        "details.verification_day": 15,
-        "details.verification_month": "January",
-        "details.verification_year": 2026,
+        "details.verification_date": "2026-02-03",
     }
 
 
@@ -251,7 +254,7 @@ def test_selected_facts_are_exclusive(
     assert ("the particulars of the child or children born out of the said wedlock" in html) is (child_count > 0)
     assert ("Name: First child" in html) is (child_count >= 1)
     assert ("Name: Second child" in html) is (child_count == 2)
-    assert ("registered on 2014-01-07 at Registration office." in html) is registered
+    assert ("registered on 07-01-2014 at Registration office." in html) is registered
     assert ("The said marriage was not registered." in html) is (not registered)
     assert ("A copy of the Marriage Certificate" in html) is registered
     assert ("Respondent's behavior gradually became abusive" in html) is (grounds != "desertion")
@@ -325,13 +328,13 @@ def test_unanswered_decisions_do_not_select_default_clauses(divorce_draft, compl
 def test_empty_optional_fields_leave_no_placeholders_or_unconfirmed_annexure(divorce_draft, complete_values):
     values = {
         **complete_values,
-        "details.reconciliation_attempts": "  ",
+        "details.reconciliation_attempts": [],
         "details.cruelty_incidents": [],
         "details.request_maintenance": None,
         "details.marriage_annexure_attached": None,
         "details.advocate_name": "Test Advocate",
         "details.has_prior_litigation": "yes",
-        "details.prior_litigation_details": "Earlier petition, disposed of.",
+        "details.prior_litigation_details": [{"particulars": "Earlier petition, disposed of."}],
     }
     html = render(divorce_draft, values, finalize=True)["content_html"]
     assert "[Not provided:" not in html
@@ -363,6 +366,8 @@ def test_new_case_preview_matches_finalized_primary_document(divorce_draft, comp
     details.update({
         "details.divorce_grounds": "desertion", "details.has_children": "no",
         "details.registration_status": "not_registered", "details.request_costs": True,
+        "details.has_prior_litigation": "yes",
+        "details.prior_litigation_details": [{"date": "2024-02-29", "particulars": "Test case order."}],
     })
     data = CaseCreationRequest(
         case_title="Test petition", case_type=divorce_draft["case_type"],
@@ -392,3 +397,93 @@ def test_new_case_preview_matches_finalized_primary_document(divorce_draft, comp
     assert "The said marriage was not registered." in document.content
     assert RELIEF_CLAUSES["costs"] in document.content
     assert "13(1)(ia)" not in document.content
+    assert "29-02-2024 Test case order." in document.content
+    assert "Verified at Test district on 03-02-2026." in document.content
+    assert preview["values"]["case.filing_date"] == "2026-01-15"
+    saved = json.loads(document.template_values_snapshot)
+    assert saved["details.desertion_date"] == "2022-01-01"
+    assert saved["details.prior_litigation_details"][0]["date"] == "2024-02-29"
+
+
+def test_all_petition_dates_use_day_month_year(divorce_draft, complete_values):
+    values = {
+        **complete_values,
+        "details.has_prior_litigation": "yes",
+        "details.prior_litigation_details": [
+            {"date": "2024-02-29", "particulars": "First proceeding, orders passed."},
+            {"date": "2023-03-05", "particulars": "Second proceeding, pending."},
+            {"particulars": "Third proceeding, date unknown."},
+        ],
+        "details.reconciliation_attempts": [
+            {"date": "2020-02-29", "particulars": "A mediation session took place."},
+            {"date": "", "particulars": "Later discussions did not resolve the dispute."},
+        ],
+    }
+    preview = render(divorce_draft, values)
+    finished = render(divorce_draft, values, finalize=True)
+    assert preview["ready_to_finalize"] and finished["ready_to_finalize"]
+    assert preview["content_html"] == finished["content_html"]
+    html = finished["content_html"]
+    for text in (
+        "solemnized on 02-01-2014",
+        "registered on 07-01-2014",
+        "Date of Birth: 04-03-2016",
+        "Date of Birth: 06-05-2018",
+        "On 04-03-2020",
+        "That on 06-05-2020",
+        "That on 08-07-2021",
+        "That on 01-01-2022",
+        "29-02-2024 First proceeding, orders passed.",
+        "05-03-2023 Second proceeding, pending.",
+        "Third proceeding, date unknown.",
+        "29-02-2020 A mediation session took place.",
+        "Later discussions did not resolve the dispute.",
+        "<strong>DATE:</strong> 15-01-2026",
+        "Verified at Test district on 03-02-2026.",
+    ):
+        assert text in html
+    assert html.count("solemnized on 02-01-2014") == 1
+    assert "on 02-01-2014.</li>" in html
+    assert "[Not provided:" not in html
+    assert "2024-02-29" not in html and "2022-01-01" not in html
+
+
+@pytest.mark.parametrize(
+    ("key", "bad_value"),
+    [
+        ("details.marriage_date", "2023-02-29"),
+        ("details.first_cruelty_date", "2020-4-03"),
+        ("details.desertion_date", "2022-01-01T00:00:00+05:30"),
+        ("details.verification_date", "2026-02-30"),
+        ("details.registration_details", [{"date": "2014-13-01", "place": "Registration office"}]),
+        ("details.cruelty_incidents", [{"date": "2021-02-29", "description": "Incident particulars"}]),
+        ("details.prior_litigation_details", [{"date": "2025-02-29", "particulars": "Case order"}]),
+        ("details.reconciliation_attempts", [{"date": "29-02-2024", "particulars": "Mediation"}]),
+    ],
+)
+def test_invalid_calendar_dates_block_preview_and_finalization(divorce_draft, complete_values, key, bad_value):
+    values = {**complete_values, "details.has_prior_litigation": "yes", key: bad_value}
+    for finalize in (False, True):
+        result = render(divorce_draft, values, finalize=finalize)
+        assert key in result["errors"]
+        assert result["content_html"] is None
+        assert not result["ready_to_finalize"]
+
+
+def test_missing_required_calendar_date_blocks_finalization(divorce_draft, complete_values):
+    values = {**complete_values, "details.verification_date": None}
+    preview = render(divorce_draft, values)
+    assert "[Required: Date of verification]" in preview["content_html"]
+    finished = render(divorce_draft, values, finalize=True)
+    assert finished["errors"] == {"details.verification_date": "Required field is missing"}
+    assert finished["content_html"] is None
+
+
+def test_templates_without_date_format_keep_iso_rendering_and_schema_shape():
+    schema = TemplateFieldSchema.model_validate({
+        "fields": [{"key": "details.date", "label": "Date", "field_type": "date"}],
+    }).model_dump(mode="json")
+    assert "date_format" not in schema["fields"][0]
+    assert render_template("<p>{{details.date}}</p>", schema, {
+        "details.date": "2024-02-09",
+    })["content_html"] == "<p>2024-02-09</p>"

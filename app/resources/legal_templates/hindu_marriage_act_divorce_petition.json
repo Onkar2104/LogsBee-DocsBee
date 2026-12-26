@@ -12,7 +12,7 @@
   "version_number": 1,
   "status": "draft",
   "review_status": "draft",
-  "content_html": "<h1 style=\"text-align: center\">IN THE COURT OF THE PRINCIPAL JUDGE, FAMILY COURT AT {{details.city_district}}</h1>\n{{#if case.case_number is_not_empty}}<p style=\"text-align: center\"><strong>Petition No. {{case.case_number}}{{#if details.petition_year is_not_empty}} of {{details.petition_year}}{{/if}}</strong></p>{{/if}}\n<h2>IN THE MATTER OF:</h2>\n<p><strong>{{client.full_name}}</strong><br>S/o / D/o {{details.petitioner_father_name}}<br>Aged about {{details.petitioner_age}} years<br>Occupation: {{client.occupation}}<br>Residing at: {{client.address}}</p>\n<p style=\"text-align: right\"><strong>... PETITIONER</strong></p>\n<p style=\"text-align: center\"><strong>VERSUS</strong></p>\n<p><strong>{{details.respondent_full_name}}</strong><br>S/o / D/o {{details.respondent_father_name}}<br>Aged about {{details.respondent_age}} years<br>Occupation: {{details.respondent_occupation}}<br>Residing at: {{details.respondent_address}}</p>\n<p style=\"text-align: right\"><strong>... RESPONDENT</strong></p>\n<h2 style=\"text-align: center\">PETITION FOR DISSOLUTION OF MARRIAGE BY A DECREE OF DIVORCE UNDER SECTION {{details.divorce_grounds}} OF THE HINDU MARRIAGE ACT, 1955</h2>\n<h3>MOST RESPECTFULLY SHOWETH:</h3>\n<p style=\"text-align: justify\"><strong>1. Marriage Details:</strong> That the marriage between the Petitioner and the Respondent was solemnized on {{details.marriage_date}} at {{details.marriage_place}} in accordance with Hindu rites and ceremonies. {{#if details.registration_status equals registered}}The said marriage was registered{{#each details.registration_details}} on {{item.date}} at {{item.place}}{{/each}}.{{#if details.marriage_annexure_attached equals true}} A copy of the Marriage Certificate and wedding photographs are annexed herewith as Annexure-A.{{/if}}{{/if}}{{#if details.registration_status equals not_registered}}The said marriage was not registered.{{/if}}</p>\n<p style=\"text-align: justify\"><strong>2. Status Prior to Marriage:</strong> That the status and place of residence of the parties to the marriage before the marriage and at the time of filing this petition were as follows:</p>\n<table><thead><tr><th scope=\"col\">Party</th><th scope=\"col\">Status Before Marriage</th><th scope=\"col\">Age</th><th scope=\"col\">Place of Residence (Before Marriage)</th><th scope=\"col\">Place of Residence (Present)</th></tr></thead>\n<tbody><tr><th scope=\"row\">Petitioner</th><td>{{details.petitioner_prior_status}}</td><td>{{details.petitioner_age}}</td><td>{{details.petitioner_prior_residence}}</td><td>{{client.address}}</td></tr>\n<tr><th scope=\"row\">Respondent</th><td>{{details.respondent_prior_status}}</td><td>{{details.respondent_age}}</td><td>{{details.respondent_prior_residence}}</td><td>{{details.respondent_address}}</td></tr></tbody></table>\n<p style=\"text-align: justify\"><strong>3. Matrimonial Home:</strong> That after the solemnization of the marriage, the Petitioner and the Respondent lived and cohabited together as husband and wife at {{details.matrimonial_home_address}}.</p>\n<p><strong>4. Children:</strong></p>\n{{#if details.has_children equals yes}}<p>That the particulars of the child or children born out of the said wedlock are as follows:</p>\n{{#each details.children_details}}<p>Name: {{item.name}}, Date of Birth: {{item.dob}}, currently residing with the {{item.residing_with}}.</p>{{/each}}{{/if}}\n{{#if details.has_children equals no}}<p>That no child was born out of the said wedlock.</p>{{/if}}\n<p><strong>5. Facts Constituting Grounds for Divorce:</strong></p>\n<ol>\n<li>That since the inception of the marriage, the Petitioner made every sincere effort to adjust, fulfill all matrimonial obligations, and maintain harmony in the household.</li>\n{{#if details.divorce_grounds not_equals desertion}}<li>That despite the Petitioner's efforts, the Respondent's behavior gradually became {{details.cruelty_behaviour}}. On {{details.first_cruelty_date}}, at {{details.first_cruelty_place}}, the Respondent {{details.first_cruelty_incident}}.</li>\n{{#each details.cruelty_incidents}}<li>That on {{item.date}}, {{item.description}}.</li>{{/each}}{{/if}}\n{{#if details.divorce_grounds not_equals cruelty}}<li>That on {{details.desertion_date}}, the Respondent voluntarily and without any reasonable cause or the consent of the Petitioner left the matrimonial home.{{#if details.desertion_continuity equals confirmed}} Since then, the parties have been living separately for a continuous period of at least two years immediately preceding the presentation of this petition.{{/if}}</li>{{/if}}\n{{#if details.reconciliation_attempts is_not_empty}}<li>That attempts at reconciliation were made as follows: {{details.reconciliation_attempts}}</li>{{/if}}\n</ol>\n<p style=\"text-align: justify\"><strong>6. Irretrievable Breakdown:</strong>{{#if details.divorce_grounds is_not_empty}} That due to the {{#if details.divorce_grounds equals cruelty}}continuous acts of cruelty{{/if}}{{#if details.divorce_grounds equals desertion}}desertion{{/if}}{{#if details.divorce_grounds equals both}}continued cruelty and desertion{{/if}} by the Respondent, the marriage between the parties has broken down completely, and it has become impossible for the Petitioner to live with the Respondent without risking their mental and physical well-being.{{/if}}</p>\n<p style=\"text-align: justify\"><strong>7. No Collusion or Condonation:</strong> That the Petitioner has not in any manner been accessory to, connived at, or condoned the acts complained of herein. Further, this petition is not being presented in collusion with the Respondent.</p>\n<p style=\"text-align: justify\"><strong>8. No Improper Delay:</strong> That there has not been any unnecessary or improper delay in instituting the present proceedings.</p>\n<p style=\"text-align: justify\"><strong>9. Prior Litigation:</strong>{{#if details.has_prior_litigation equals no}} That there has been no previous proceeding between the parties regarding the marriage or any relief in relation thereto in any Court of law.{{/if}}{{#if details.has_prior_litigation equals yes}} That the particulars of previous proceedings between the parties regarding the marriage or any relief in relation thereto are as follows: {{details.prior_litigation_details}}{{/if}}</p>\n<p style=\"text-align: justify\"><strong>10. Jurisdiction:</strong> That the facts on which the Petitioner relies for territorial jurisdiction are as follows: {{details.jurisdiction_facts}}. Therefore, this Hon'ble Court has the jurisdiction to try and adjudicate the present petition under Section 19 of the Hindu Marriage Act, 1955.</p>\n<p style=\"text-align: justify\"><strong>11. Court Fee:</strong> That the prescribed court fee of Rs. {{details.court_fee_amount}} has been paid on this petition.</p>\n<h2 style=\"text-align: center\">PRAYER</h2>\n<p>In light of the facts and circumstances stated above, it is most respectfully prayed that this Hon'ble Court may be pleased to:</p>\n<ol>\n{{#if details.divorce_grounds is_not_empty}}<li>Pass a decree of divorce under Section {{details.divorce_grounds}} of the Hindu Marriage Act, 1955, thereby dissolving the marriage solemnized between the Petitioner and the Respondent on {{details.marriage_date}}.</li>{{/if}}\n{{#if details.request_maintenance equals true}}<li>Grant permanent alimony and maintenance to the Petitioner as deemed fit.</li>{{/if}}\n{{#if details.has_children equals yes}}{{#if details.request_custody equals true}}<li>Grant custody of the minor child or children to the Petitioner as deemed fit.</li>{{/if}}{{/if}}\n{{#if details.request_costs equals true}}<li>Award the costs of the present proceedings in favor of the Petitioner.</li>{{/if}}\n{{#if details.request_other_relief equals true}}<li>Pass any other order(s) or relief(s) as this Hon'ble Court may deem fit and proper in the interest of justice.</li>{{/if}}\n</ol>\n<p><strong>PLACE:</strong> {{details.filing_place}}<br><strong>DATE:</strong> {{case.filing_date}}</p>\n<p style=\"text-align: right\"><strong>PETITIONER</strong><br>(Signature)</p>\n{{#if details.advocate_name is_not_empty}}<p><strong>THROUGH</strong><br><strong>{{details.advocate_name}}</strong><br>Advocate for the Petitioner{{#if details.advocate_enrollment_number is_not_empty}}<br>{{details.advocate_enrollment_number}}{{/if}}{{#if details.advocate_address is_not_empty}}<br>{{details.advocate_address}}{{/if}}{{#if details.advocate_phone is_not_empty}}<br>{{details.advocate_phone}}{{/if}}</p>{{/if}}\n<h2 style=\"text-align: center\">VERIFICATION</h2>\n<p style=\"text-align: justify\">I, {{client.full_name}}, the Petitioner named above, do hereby verify that the contents of paragraphs 1 to 11 of the above petition are true and correct to the best of my knowledge and belief, and nothing material has been concealed therefrom.</p>\n<p>Verified at {{details.verification_place}} on this {{details.verification_day}} day of {{details.verification_month}}, {{details.verification_year}}.</p>\n<p style=\"text-align: right\"><strong>PETITIONER</strong><br>(Signature)</p>",
+  "content_html": "<h1 style=\"text-align: center\">IN THE COURT OF THE PRINCIPAL JUDGE, FAMILY COURT AT {{details.city_district}}</h1>\n{{#if case.case_number is_not_empty}}<p style=\"text-align: center\"><strong>Petition No. {{case.case_number}}{{#if details.petition_year is_not_empty}} of {{details.petition_year}}{{/if}}</strong></p>{{/if}}\n<h2>IN THE MATTER OF:</h2>\n<p><strong>{{client.full_name}}</strong><br>S/o / D/o {{details.petitioner_father_name}}<br>Aged about {{details.petitioner_age}} years<br>Occupation: {{client.occupation}}<br>Residing at: {{client.address}}</p>\n<p style=\"text-align: right\"><strong>... PETITIONER</strong></p>\n<p style=\"text-align: center\"><strong>VERSUS</strong></p>\n<p><strong>{{details.respondent_full_name}}</strong><br>S/o / D/o {{details.respondent_father_name}}<br>Aged about {{details.respondent_age}} years<br>Occupation: {{details.respondent_occupation}}<br>Residing at: {{details.respondent_address}}</p>\n<p style=\"text-align: right\"><strong>... RESPONDENT</strong></p>\n<h2 style=\"text-align: center\">PETITION FOR DISSOLUTION OF MARRIAGE BY A DECREE OF DIVORCE UNDER SECTION {{details.divorce_grounds}} OF THE HINDU MARRIAGE ACT, 1955</h2>\n<h3>MOST RESPECTFULLY SHOWETH:</h3>\n<p style=\"text-align: justify\"><strong>1. Marriage Details:</strong> That the marriage between the Petitioner and the Respondent was solemnized on {{details.marriage_date}} at {{details.marriage_place}} in accordance with Hindu rites and ceremonies. {{#if details.registration_status equals registered}}The said marriage was registered{{#each details.registration_details}} on {{item.date}} at {{item.place}}{{/each}}.{{#if details.marriage_annexure_attached equals true}} A copy of the Marriage Certificate and wedding photographs are annexed herewith as Annexure-A.{{/if}}{{/if}}{{#if details.registration_status equals not_registered}}The said marriage was not registered.{{/if}}</p>\n<p style=\"text-align: justify\"><strong>2. Status Prior to Marriage:</strong> That the status and place of residence of the parties to the marriage before the marriage and at the time of filing this petition were as follows:</p>\n<table><thead><tr><th scope=\"col\">Party</th><th scope=\"col\">Status Before Marriage</th><th scope=\"col\">Age</th><th scope=\"col\">Place of Residence (Before Marriage)</th><th scope=\"col\">Place of Residence (Present)</th></tr></thead>\n<tbody><tr><th scope=\"row\">Petitioner</th><td>{{details.petitioner_prior_status}}</td><td>{{details.petitioner_age}}</td><td>{{details.petitioner_prior_residence}}</td><td>{{client.address}}</td></tr>\n<tr><th scope=\"row\">Respondent</th><td>{{details.respondent_prior_status}}</td><td>{{details.respondent_age}}</td><td>{{details.respondent_prior_residence}}</td><td>{{details.respondent_address}}</td></tr></tbody></table>\n<p style=\"text-align: justify\"><strong>3. Matrimonial Home:</strong> That after the solemnization of the marriage, the Petitioner and the Respondent lived and cohabited together as husband and wife at {{details.matrimonial_home_address}}.</p>\n<p><strong>4. Children:</strong></p>\n{{#if details.has_children equals yes}}<p>That the particulars of the child or children born out of the said wedlock are as follows:</p>\n{{#each details.children_details}}<p>Name: {{item.name}}, Date of Birth: {{item.dob}}, currently residing with the {{item.residing_with}}.</p>{{/each}}{{/if}}\n{{#if details.has_children equals no}}<p>That no child was born out of the said wedlock.</p>{{/if}}\n<p><strong>5. Facts Constituting Grounds for Divorce:</strong></p>\n<ol>\n<li>That since the inception of the marriage, the Petitioner made every sincere effort to adjust, fulfill all matrimonial obligations, and maintain harmony in the household.</li>\n{{#if details.divorce_grounds not_equals desertion}}<li>That despite the Petitioner's efforts, the Respondent's behavior gradually became {{details.cruelty_behaviour}}. On {{details.first_cruelty_date}}, at {{details.first_cruelty_place}}, the Respondent {{details.first_cruelty_incident}}.</li>\n{{#each details.cruelty_incidents}}<li>That on {{item.date}}, {{item.description}}.</li>{{/each}}{{/if}}\n{{#if details.divorce_grounds not_equals cruelty}}<li>That on {{details.desertion_date}}, the Respondent voluntarily and without any reasonable cause or the consent of the Petitioner left the matrimonial home.{{#if details.desertion_continuity equals confirmed}} Since then, the parties have been living separately for a continuous period of at least two years immediately preceding the presentation of this petition.{{/if}}</li>{{/if}}\n{{#if details.reconciliation_attempts is_not_empty}}<li>That attempts at reconciliation were made as follows:<ul>{{#each details.reconciliation_attempts}}<li>{{item.date}} {{item.particulars}}</li>{{/each}}</ul></li>{{/if}}\n</ol>\n<p style=\"text-align: justify\"><strong>6. Irretrievable Breakdown:</strong>{{#if details.divorce_grounds is_not_empty}} That due to the {{#if details.divorce_grounds equals cruelty}}continuous acts of cruelty{{/if}}{{#if details.divorce_grounds equals desertion}}desertion{{/if}}{{#if details.divorce_grounds equals both}}continued cruelty and desertion{{/if}} by the Respondent, the marriage between the parties has broken down completely, and it has become impossible for the Petitioner to live with the Respondent without risking their mental and physical well-being.{{/if}}</p>\n<p style=\"text-align: justify\"><strong>7. No Collusion or Condonation:</strong> That the Petitioner has not in any manner been accessory to, connived at, or condoned the acts complained of herein. Further, this petition is not being presented in collusion with the Respondent.</p>\n<p style=\"text-align: justify\"><strong>8. No Improper Delay:</strong> That there has not been any unnecessary or improper delay in instituting the present proceedings.</p>\n<p style=\"text-align: justify\"><strong>9. Prior Litigation:</strong>{{#if details.has_prior_litigation equals no}} That there has been no previous proceeding between the parties regarding the marriage or any relief in relation thereto in any Court of law.{{/if}}{{#if details.has_prior_litigation equals yes}} That the particulars of previous proceedings between the parties regarding the marriage or any relief in relation thereto are as follows:{{/if}}</p>\n{{#if details.has_prior_litigation equals yes}}{{#each details.prior_litigation_details}}<p>{{item.date}} {{item.particulars}}</p>{{/each}}{{/if}}\n<p style=\"text-align: justify\"><strong>10. Jurisdiction:</strong> That the facts on which the Petitioner relies for territorial jurisdiction are as follows: {{details.jurisdiction_facts}}. Therefore, this Hon'ble Court has the jurisdiction to try and adjudicate the present petition under Section 19 of the Hindu Marriage Act, 1955.</p>\n<p style=\"text-align: justify\"><strong>11. Court Fee:</strong> That the prescribed court fee of Rs. {{details.court_fee_amount}} has been paid on this petition.</p>\n<h2 style=\"text-align: center\">PRAYER</h2>\n<p>In light of the facts and circumstances stated above, it is most respectfully prayed that this Hon'ble Court may be pleased to:</p>\n<ol>\n{{#if details.divorce_grounds is_not_empty}}<li>Pass a decree of divorce under Section {{details.divorce_grounds}} of the Hindu Marriage Act, 1955, thereby dissolving the marriage solemnized between the Petitioner and the Respondent on {{details.marriage_date}}.</li>{{/if}}\n{{#if details.request_maintenance equals true}}<li>Grant permanent alimony and maintenance to the Petitioner as deemed fit.</li>{{/if}}\n{{#if details.has_children equals yes}}{{#if details.request_custody equals true}}<li>Grant custody of the minor child or children to the Petitioner as deemed fit.</li>{{/if}}{{/if}}\n{{#if details.request_costs equals true}}<li>Award the costs of the present proceedings in favor of the Petitioner.</li>{{/if}}\n{{#if details.request_other_relief equals true}}<li>Pass any other order(s) or relief(s) as this Hon'ble Court may deem fit and proper in the interest of justice.</li>{{/if}}\n</ol>\n<p><strong>PLACE:</strong> {{details.filing_place}}<br><strong>DATE:</strong> {{case.filing_date}}</p>\n<p style=\"text-align: right\"><strong>PETITIONER</strong><br>(Signature)</p>\n{{#if details.advocate_name is_not_empty}}<p><strong>THROUGH</strong><br><strong>{{details.advocate_name}}</strong><br>Advocate for the Petitioner{{#if details.advocate_enrollment_number is_not_empty}}<br>{{details.advocate_enrollment_number}}{{/if}}{{#if details.advocate_address is_not_empty}}<br>{{details.advocate_address}}{{/if}}{{#if details.advocate_phone is_not_empty}}<br>{{details.advocate_phone}}{{/if}}</p>{{/if}}\n<h2 style=\"text-align: center\">VERIFICATION</h2>\n<p style=\"text-align: justify\">I, {{client.full_name}}, the Petitioner named above, do hereby verify that the contents of paragraphs 1 to 11 of the above petition are true and correct to the best of my knowledge and belief, and nothing material has been concealed therefrom.</p>\n<p>Verified at {{details.verification_place}} on {{details.verification_date}}.</p>\n<p style=\"text-align: right\"><strong>PETITIONER</strong><br>(Signature)</p>",
   "original_content_html": null,
   "formatted_content_html": null,
   "field_schema": {
@@ -119,7 +119,8 @@
         "key": "details.marriage_date",
         "label": "Date of marriage",
         "field_type": "date",
-        "required": true
+        "required": true,
+        "date_format": "DD-MM-YYYY"
       },
       {
         "key": "details.marriage_place",
@@ -161,7 +162,8 @@
             "key": "date",
             "label": "Date of registration",
             "field_type": "date",
-            "required": true
+            "required": true,
+            "date_format": "DD-MM-YYYY"
           },
           {
             "key": "place",
@@ -274,7 +276,8 @@
             "key": "dob",
             "label": "Date of birth",
             "field_type": "date",
-            "required": true
+            "required": true,
+            "date_format": "DD-MM-YYYY"
           },
           {
             "key": "residing_with",
@@ -340,7 +343,8 @@
             "operator": "equals",
             "value": "both"
           }
-        ]
+        ],
+        "date_format": "DD-MM-YYYY"
       },
       {
         "key": "details.first_cruelty_place",
@@ -374,7 +378,8 @@
             "operator": "equals",
             "value": "both"
           }
-        ]
+        ],
+        "help_text": "Use DD-MM-YYYY for any additional dates in the incident narrative."
       },
       {
         "key": "details.cruelty_incidents",
@@ -388,13 +393,15 @@
             "key": "date",
             "label": "Date of incident",
             "field_type": "date",
-            "required": true
+            "required": true,
+            "date_format": "DD-MM-YYYY"
           },
           {
             "key": "description",
             "label": "Specific incident, harassment, threat, or neglect",
             "field_type": "textarea",
-            "required": true
+            "required": true,
+            "help_text": "Use DD-MM-YYYY for any additional dates in the description."
           }
         ]
       },
@@ -413,7 +420,8 @@
             "operator": "equals",
             "value": "both"
           }
-        ]
+        ],
+        "date_format": "DD-MM-YYYY"
       },
       {
         "key": "details.desertion_continuity",
@@ -442,8 +450,24 @@
       {
         "key": "details.reconciliation_attempts",
         "label": "Reconciliation attempts and outcomes, if any",
-        "field_type": "textarea",
-        "help_text": "State the dates, people involved, and outcomes."
+        "field_type": "repeater",
+        "help_text": "Enter each attempt, including the people involved and the outcome.",
+        "item_fields": [
+          {
+            "key": "date",
+            "label": "Date of attempt, if known",
+            "field_type": "date",
+            "required": false,
+            "date_format": "DD-MM-YYYY"
+          },
+          {
+            "key": "particulars",
+            "label": "People involved and outcome",
+            "field_type": "textarea",
+            "required": true,
+            "help_text": "Use DD-MM-YYYY for any additional dates in the particulars."
+          }
+        ]
       },
       {
         "key": "details.has_prior_litigation",
@@ -464,13 +488,29 @@
       {
         "key": "details.prior_litigation_details",
         "label": "Particulars of previous proceedings concerning the marriage",
-        "field_type": "textarea",
-        "help_text": "Include the case number, court, and status.",
+        "field_type": "repeater",
+        "help_text": "Enter each previous proceeding. Include the case number, court, and status in the particulars.",
         "required_when": [
           {
             "field": "details.has_prior_litigation",
             "operator": "equals",
             "value": "yes"
+          }
+        ],
+        "item_fields": [
+          {
+            "key": "date",
+            "label": "Date of proceeding, if known",
+            "field_type": "date",
+            "required": false,
+            "date_format": "DD-MM-YYYY"
+          },
+          {
+            "key": "particulars",
+            "label": "Case number, court and status",
+            "field_type": "textarea",
+            "required": true,
+            "help_text": "Use DD-MM-YYYY for any additional dates in the particulars."
           }
         ]
       },
@@ -479,7 +519,7 @@
         "label": "Facts supporting territorial jurisdiction",
         "field_type": "textarea",
         "required": true,
-        "help_text": "State the applicable basis under Section 19 and the relevant place or residence as advised by counsel."
+        "help_text": "State the applicable basis under Section 19 and the relevant place or residence as advised by counsel. Use DD-MM-YYYY for dates in these facts."
       },
       {
         "key": "details.court_fee_amount",
@@ -518,7 +558,8 @@
         "key": "case.filing_date",
         "label": "Date of filing",
         "field_type": "date",
-        "required": true
+        "required": true,
+        "date_format": "DD-MM-YYYY"
       },
       {
         "key": "details.advocate_name",
@@ -547,22 +588,11 @@
         "required": true
       },
       {
-        "key": "details.verification_day",
-        "label": "Day of verification",
-        "field_type": "integer",
-        "required": true
-      },
-      {
-        "key": "details.verification_month",
-        "label": "Month of verification",
-        "field_type": "text",
-        "required": true
-      },
-      {
-        "key": "details.verification_year",
-        "label": "Year of verification",
-        "field_type": "integer",
-        "required": true
+        "key": "details.verification_date",
+        "label": "Date of verification",
+        "field_type": "date",
+        "required": true,
+        "date_format": "DD-MM-YYYY"
       }
     ]
   }
