@@ -5,7 +5,7 @@ These helpers do not expose routes or commit transactions.
 from uuid import UUID
 
 from app.models.client import utc_now
-from app.services.legal_template_languages import validate_translation
+from app.services.legal_template_placeholders import validate_placeholders
 
 
 def _check(template, version):
@@ -19,8 +19,7 @@ def submit_for_review(template, version):
     _check(template, version)
     if version.review_status != "draft":
         raise ValueError("Only drafts can be submitted")
-    validate_translation(version.content_html, version.content_html,
-                         version.field_schema, version.field_schema)
+    validate_placeholders(version.content_html, version.field_schema)
     version.review_status = "pending_review"
     version.reviewed_by = None
     version.reviewed_at = None
@@ -39,8 +38,7 @@ def record_review(template, version, reviewer_id: UUID, *, approved: bool, notes
     if len(notes) > 10000 or (not approved and not notes):
         raise ValueError("Valid correction notes are required for rejection")
     if approved:
-        validate_translation(version.content_html, version.content_html,
-                             version.field_schema, version.field_schema)
+        validate_placeholders(version.content_html, version.field_schema)
     version.review_status = "approved" if approved else "draft"
     version.reviewed_by = reviewer_id
     version.reviewed_at = utc_now()

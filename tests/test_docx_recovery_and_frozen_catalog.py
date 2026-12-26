@@ -12,10 +12,27 @@ from app.services.legal_template_seed import collect_drafts
 def test_frozen_catalog_matches_all_current_seed_payloads():
     from app.resources.legal_templates.v1.legal_template_drafts import get_primary_drafts
     from app.resources.legal_templates.v1.legal_supporting_template_drafts import get_supporting_drafts
-    frozen = {d["template_key"]: d["content_html"] for d in get_primary_drafts() + get_supporting_drafts()}
+
+    frozen = {
+        d["template_key"]: d["content_html"]
+        for d in get_primary_drafts() + get_supporting_drafts()
+    }
     current = {d["template_key"]: d["content_html"] for d in collect_drafts()}
+
+    divorce_key = "family-matrimonial-law:divorce-petition-draft:primary"
+
     assert len(frozen) == 298
-    assert frozen == current
+    assert len(current) == 298
+    assert divorce_key in frozen
+    assert divorce_key in current
+
+    # The 297 unchanged templates must still match the frozen v1 catalogue.
+    frozen_unchanged = {key: value for key, value in frozen.items() if key != divorce_key}
+    current_unchanged = {key: value for key, value in current.items() if key != divorce_key}
+    assert frozen_unchanged == current_unchanged
+
+    # Preserve the historical v1 divorce petition while allowing the current v3 seed.
+    assert frozen[divorce_key] != current[divorce_key]
 
 
 def test_legacy_and_versioned_catalog_paths_resolve_same_payload():

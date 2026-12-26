@@ -44,7 +44,7 @@ class CasePrimaryDocument:
         if existing is not None:
             raise HTTPException(409, "Primary case document already exists.")
         schema = TemplateFieldSchema.model_validate(version.field_schema)
-        safe_schema = {"schema_version": 1, "fields": [
+        safe_schema = {"schema_version": schema.schema_version, "fields": [
             f.model_dump(mode="json") for f in schema.fields if not f.sensitive]}
         values = map_client_fields(client, safe_schema, account_id=account_id)
         values.update(map_case_fields(case, safe_schema, account_id=account_id, client_id=client.id))

@@ -104,7 +104,7 @@ class CaseTemplateCompletion:
             template = db.get(LegalTemplate, version.template_id)
             content = TemplateContentStorage.resolve(db, template, version)["content_html"]
         schema = TemplateFieldSchema.model_validate(version.field_schema)
-        safe = {"schema_version": 1, "fields": [f.model_dump(mode="json")
+        safe = {"schema_version": schema.schema_version, "fields": [f.model_dump(mode="json")
                 for f in schema.fields if not f.sensitive]}
         values = map_client_fields(client, safe, account_id=case.account_id)
         values.update(map_case_fields(case, safe, account_id=case.account_id, client_id=client.id))

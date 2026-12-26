@@ -33,7 +33,7 @@ class CaseSupportingPreview:
         LegalTemplateRepository.require_analysis_ready(template, version)
         schema = TemplateFieldSchema.model_validate(version.field_schema)
         fields = {f.key: f for f in schema.fields if not f.sensitive}
-        safe_schema = {"schema_version": 1, "fields": [f.model_dump(mode="json") for f in fields.values()]}
+        safe_schema = {"schema_version": schema.schema_version, "fields": [f.model_dump(mode="json") for f in fields.values()]}
         try:
             values = map_client_fields(client, safe_schema, account_id=account_id)
             values.update(map_case_fields(case, safe_schema, account_id=account_id, client_id=client.id))
