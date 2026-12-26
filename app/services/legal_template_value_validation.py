@@ -99,7 +99,8 @@ def normalize_value(field, value):
     return _normalize_scalar(field.field_type, field.options, value)
 
 
-def _condition_matches(condition, fields, values, errors):
+def condition_matches(condition, fields, values, errors=()):
+    """Evaluate a declared condition against normalized template values."""
     source = condition.field
     if source in errors:
         return False
@@ -142,7 +143,7 @@ def validate_values(field_schema: dict, values: Mapping, *, finalize=False,
         if field.key in errors:
             continue
         if any((not partial or rule.field in values)
-               and _condition_matches(rule, fields, normalized, errors)
+               and condition_matches(rule, fields, normalized, errors)
                for rule in field.required_when):
             required.add(field.key)
     # Retain the legacy trusted-call contract for existing v1 callers.

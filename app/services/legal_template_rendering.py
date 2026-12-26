@@ -4,9 +4,10 @@ from html.parser import HTMLParser
 import re
 
 from app.schemas.legal_template_fields import TemplateFieldSchema
-from app.services.legal_template_placeholders import TOKEN, validate_placeholders, safe_start_tag
-from app.services.legal_template_value_validation import validate_values
-
+from app.services.legal_template_placeholders import (
+    IF_CLOSE, IF_TOKEN, TOKEN, clause_condition, safe_start_tag, validate_placeholders,
+)
+from app.services.legal_template_value_validation import condition_matches, validate_values
 
 
 _EACH_BLOCK = re.compile(
@@ -14,6 +15,23 @@ _EACH_BLOCK = re.compile(
     re.DOTALL,
 )
 _ITEM_TOKEN = re.compile(r"\{\{item\.([a-z][a-z0-9_]*)\}\}")
+
+
+def _select_clauses(content_html, fields, values):
+    """Remove inactive blocks before expanding repeaters or inserting user text."""
+    parts = []
+    visible = [True]
+    position = 0
+    for match in IF_TOKEN.finditer(content_html):
+        if visible[-1]:
+            parts.append(content_html[position:match.start()])
+        if match.group() == IF_CLOSE:
+            visible.pop()
+        else:
+            visible.append(visible[-1] and condition_matches(clause_condition(match, fields), fields, values))
+        position = match.end()
+    parts.append(content_html[position:])
+    return "".join(parts)
 
 
 def _expand_repeaters(content_html, schema, values):
@@ -118,10 +136,11 @@ def render_template(content_html: str, field_schema: dict, values, *,
         return {"content_html": None, "errors": validation["errors"],
                 "missing_required": validation["missing_required"],
                 "ready_to_finalize": False}
+    fields = {field.key: field for field in schema.fields}
+    content_html = _select_clauses(content_html, fields, validation["values"])
     content_html, repeater_fields, repeater_values = _expand_repeaters(
         content_html, schema, validation["values"]
     )
-    fields = {field.key: field for field in schema.fields}
     fields.update(repeater_fields)
     render_values = {**validation["values"], **repeater_values}
     renderer = _Renderer(fields, render_values, set(validation["missing_required"]))
