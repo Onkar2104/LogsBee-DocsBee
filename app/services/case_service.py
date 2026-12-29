@@ -1,4 +1,4 @@
-from app.core.api_errors import CodedHTTPException, ErrorCode
+from app.core.api_errors import CodedHTTPException, ErrorCode, FieldValidationError
 from datetime import datetime, timezone
 from fastapi import HTTPException
 
@@ -74,7 +74,7 @@ class CaseService:
             validate_dates(changes.get("filing_date", case.filing_date),
                            changes.get("next_hearing_date", case.next_hearing_date))
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["body", "next_hearing_date"], "date_order") from exc
         template_fields = {"case_title", "case_number", "court_name", "filing_date", "next_hearing_date", "legal_category", "case_type"}
         if case.primary_template_version_id is not None:
             if any(key in changes and changes[key] != getattr(case, key) for key in {"legal_category", "case_type"}):
@@ -104,3 +104,4 @@ class CaseService:
         ClientService.commit(db)
         db.refresh(case)
         return case
+

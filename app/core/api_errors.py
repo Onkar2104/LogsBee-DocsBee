@@ -142,6 +142,14 @@ class ReadinessErrorResponse(ApiError):
     detail: ReadinessDetail
 
 
+class FieldValidationError(HTTPException):
+    """A business-rule rejection with a safe, machine-readable field location."""
+
+    def __init__(self, loc: list[str | int], kind: str):
+        self.issue = _safe_issue({"loc": loc, "type": kind})
+        super().__init__(status_code=422, detail=self.issue.msg)
+
+
 class CodedHTTPException(HTTPException):
     """Explicit business error code; the existing HTTP status and detail remain."""
     def __init__(self, status_code: int, detail: str, *, code: ErrorCode, headers=None):
@@ -213,6 +221,9 @@ async def handle_http_error(request: Request, exc: StarletteHTTPException):
     code = exc.code if isinstance(exc, CodedHTTPException) else STATUS_CODES.get(
         status, ErrorCode.INTERNAL_ERROR if status >= 500 else ErrorCode.INVALID_REQUEST)
     default = MESSAGES[code]
+    if isinstance(exc, FieldValidationError):
+        return _response(request, 422, ErrorCode.VALIDATION_ERROR, exc.detail,
+                         issues=[exc.issue], headers=exc.headers)
     if status >= 500:
         detail = default
         if exc.detail == {"status": "not_ready", "database": "unavailable"}:
@@ -232,6 +243,30 @@ def _safe_issue(raw: dict) -> ValidationIssue:
     # Only use fixed messages; never serialize input, ctx, url or exc.body.
     messages = {
         "missing": "Field required",
+        "blank_required": "Field required",
+        "string_type": "Enter text",
+        "uuid_parsing": "Select a valid record",
+        "uuid_type": "Select a valid record",
+        "greater_than": "Enter a value above the minimum",
+        "greater_than_equal": "Enter a value at or above the minimum",
+        "less_than": "Enter a value below the maximum",
+        "less_than_equal": "Enter a value at or below the maximum",
+        "decimal_max_places": "Enter an amount with no more than two decimal places",
+        "decimal_max_digits": "Amount is too large",
+        "date_order": "Next hearing date cannot precede filing date.",
+        "template_category_required": "Legal category is required for template-based creation.",
+        "template_or_draft": "Select either a template or a draft, not both.",
+        "template_id_required": "Select a template before selecting a version.",
+        "duplicate_lawyers": "Duplicate lawyer assignments are not allowed.",
+        "draft_verification_required": "Verify the formatted draft before creating the case.",
+        "draft_verification_without_content": "No formatted draft content was provided.",
+        "outcome_date_required": "Decision date is required for non-pending outcomes only.",
+        "outcome_future_date": "Decision date cannot be in the future.",
+        "payment_target": "Select exactly one fee or expense.",
+        "payment_details_required": "Enter legal fees or an initial payment.",
+        "phone_invalid": "Enter a valid phone number.",
+        "email_invalid": "Enter a valid email address.",
+        "draft_content_invalid": "Draft content is empty or invalid.",
         "string_too_short": "Value is too short",
         "string_too_long": "Value is too long",
         "int_parsing": "Enter a valid integer",
@@ -355,3 +390,4 @@ def documented_error(status: int, description: str, *, detail=None):
         "headers": {"X-Request-ID": {"schema": {"type": "string", "format": "uuid"}}},
         "content": {"application/json": {"example": error_example(status, detail)}},
     }
+
