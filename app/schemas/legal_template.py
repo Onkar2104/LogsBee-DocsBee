@@ -6,6 +6,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator, model_validator
 
 from app.schemas.client import ClientPagination
+from app.schemas.validation import field_issue
+from pydantic_core import PydanticCustomError
 from app.schemas.legal_template_fields import TemplateField, TemplateFieldSchema
 from app.services.legal_template_languages import normalize_language
 from app.services.legal_template_placeholders import validate_placeholders
@@ -53,7 +55,7 @@ class TemplateCreate(TemplateRequest):
     @classmethod
     def name_required(cls, value):
         if not value.strip():
-            raise ValueError("Template name is required")
+            raise PydanticCustomError("blank_required", "Template name is required")
         return value.strip()
 
 
@@ -73,7 +75,7 @@ class TemplateReviewRequest(TemplateRequest):
     @model_validator(mode="after")
     def check_notes(self):
         if not self.approved and not self.notes.strip():
-            raise ValueError("Rejection requires review notes")
+            field_issue(self, "notes", "review_notes_required", "Rejection requires review notes")
         return self
 
 
@@ -147,12 +149,12 @@ class TemplateWorkspaceSave(TemplateRequest):
     @model_validator(mode="after")
     def check_field_confirmation(self):
         if self.field_schema is None and self.confirm_no_fields:
-            raise ValueError("No-fields confirmation requires a field schema.")
+            field_issue(self, "field_schema", "field_schema_required", "No-fields confirmation requires a field schema.")
         if self.field_schema is not None:
             if not self.field_schema.fields and not self.confirm_no_fields:
-                raise ValueError("Explicit no-fields confirmation is required.")
+                field_issue(self, "confirm_no_fields", "confirm_no_fields_required", "Explicit no-fields confirmation is required.")
             if self.field_schema.fields and self.confirm_no_fields:
-                raise ValueError("No-fields confirmation cannot include configured fields.")
+                field_issue(self, "confirm_no_fields", "confirm_no_fields_conflict", "No-fields confirmation cannot include configured fields.")
         return self
 
 
@@ -252,3 +254,4 @@ class TemplatePreviewResponse(BaseModel):
     missing_optional_count: int = 0
     required_fields_present: bool = False
     values: dict[str, InputValue] = Field(default_factory=dict)
+

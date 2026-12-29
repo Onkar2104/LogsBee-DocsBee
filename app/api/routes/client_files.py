@@ -1,3 +1,4 @@
+from app.core.api_errors import FieldValidationError
 from app.api.openapi_responses import api_responses
 from app.schemas import response_contracts as contracts
 from fastapi import Response as OpenAPIResponse
@@ -100,7 +101,7 @@ def upload(client_id: uuid.UUID, file: UploadFile = File(...),
     if case_id:
         case, _ = CaseService.get_visible(db, user, case_id, lock=True)
         if case.client_id != client.id or case.is_archived:
-            raise HTTPException(422, "Select an active case belonging to this client.")
+            raise FieldValidationError(["body", "case_id"], "case_selection_invalid")
     raw = file.file.read(MAX_SIZE + 1)
     if not raw or len(raw) > MAX_SIZE:
         raise HTTPException(413, "File must be nonempty and at most 25 MB.")
@@ -173,3 +174,4 @@ def archive(client_id: uuid.UUID, file_id: uuid.UUID, action: Literal["archive",
     item.is_archived = action == "archive"
     db.commit()
     return metadata(item)
+
