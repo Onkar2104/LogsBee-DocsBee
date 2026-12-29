@@ -1,4 +1,5 @@
 """Initial case details; caller owns the transaction and trusted template schema."""
+from app.core.api_errors import TemplateValidationError
 from fastapi import HTTPException
 from sqlalchemy import select
 
@@ -28,7 +29,7 @@ class CaseCreationDetails:
             raise HTTPException(422, "Unsupported initial case detail.")
         checked = validate_values(field_schema, values, partial=True)
         if not checked["valid"]:
-            raise HTTPException(422, checked["errors"])
+            raise TemplateValidationError(checked["errors"], creating_case=True)
         existing = db.scalar(select(CaseTemplateDetail.id).where(
             CaseTemplateDetail.account_id == account_id,
             CaseTemplateDetail.client_id == client.id,

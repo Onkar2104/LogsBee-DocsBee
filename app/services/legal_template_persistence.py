@@ -5,6 +5,7 @@ Sensitive fields are blocked until protected storage is implemented.
 """
 from datetime import date
 
+from app.core.api_errors import FieldValidationError, TemplateValidationError
 from fastapi import HTTPException
 from sqlalchemy import select
 
@@ -25,12 +26,12 @@ def save_template_details(db, user, case_id, field_schema: dict, values: dict):
     schema = TemplateFieldSchema.model_validate(field_schema)
     fields = {f.key: f for f in schema.fields}
     if set(values) - set(fields):
-        raise HTTPException(422, "Undeclared input fields.")
+        raise FieldValidationError(["body", "values"], "undeclared_fields")
     if any(fields[k].sensitive or k.startswith("case.") for k in values):
-        raise HTTPException(422, "Use the protected field or case update workflow.")
+        raise FieldValidationError(["body", "values"], "protected_field")
     validation = validate_values(field_schema, values, partial=True)
     if not validation["valid"]:
-        raise HTTPException(422, validation["errors"])
+        raise TemplateValidationError(validation["errors"])
     profile = {k: validation["values"][k] for k in values if k.startswith("client.")}
     profile_changes = {}
     if profile:
@@ -44,11 +45,11 @@ def save_template_details(db, user, case_id, field_schema: dict, values: dict):
             if key not in allowed or existing.get(key) is not None:
                 raise HTTPException(409, "Use the client profile editor to change existing identity or contact information.")
             if key == "client.occupation" and len(value) > 150:
-                raise HTTPException(422, "Occupation exceeds maximum length.")
+                raise FieldValidationError(["body", "values", "client.occupation"], "occupation_length")
             if key == "client.date_of_birth":
                 value = date.fromisoformat(value)
                 if value > date.today():
-                    raise HTTPException(422, "Date of birth cannot be in the future.")
+                    raise FieldValidationError(["body", "values", "client.date_of_birth"], "birth_future")
             profile_changes[allowed[key]] = value
     keys = [k for k in values if k.startswith("details.")]
     rows = {}

@@ -4,6 +4,7 @@ The caller must resolve the approved template and own the transaction.
 """
 from datetime import date
 
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 
 from app.schemas.legal_template_fields import TemplateFieldSchema
@@ -52,7 +53,7 @@ class CaseCreationProfile:
                 if key == "client.occupation" and len(value) > 150:
                     raise ValueError("Occupation exceeds maximum length.")
             except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
+                raise FieldValidationError(["body", "values"], "template_values") from exc
             changes[cls.ALLOWED[key]] = value
         # Validate all proposed changes before mutating any fields.
         for attribute, value in changes.items():

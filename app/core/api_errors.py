@@ -145,9 +145,31 @@ class ReadinessErrorResponse(ApiError):
 class FieldValidationError(HTTPException):
     """A business-rule rejection with a safe, machine-readable field location."""
 
-    def __init__(self, loc: list[str | int], kind: str):
-        self.issue = _safe_issue({"loc": loc, "type": kind})
-        super().__init__(status_code=422, detail=self.issue.msg)
+    def __init__(self, loc: list[str | int], kind: str, *,
+                 code: ErrorCode | None = None, status: int = 422):
+        self.code = code or STATUS_CODES[status]
+        issue = _safe_issue({"loc": loc, "type": kind})
+        self.issues = [issue]
+        super().__init__(status_code=status, detail=issue.msg)
+
+
+    def prepend_body(self, *fields: str):
+        for issue in self.issues:
+            if issue.loc[:1] == ["body"]:
+                issue.loc[1:1] = fields
+
+
+class TemplateValidationError(FieldValidationError):
+    """Accept only issues keyed by the validated template schema."""
+
+    def __init__(self, errors: dict, *, creating_case: bool = False):
+        super().__init__(["body", "values"], "template_invalid")
+        prefix = ["body", "template", "values"] if creating_case else ["body", "values"]
+        self.issues = [
+            _safe_issue({"loc": [*prefix, key], "type": "missing" if reason == "Required field is missing"
+                         else "template_invalid"})
+            for key, reason in errors.items()
+        ]
 
 
 class CodedHTTPException(HTTPException):
@@ -222,8 +244,8 @@ async def handle_http_error(request: Request, exc: StarletteHTTPException):
         status, ErrorCode.INTERNAL_ERROR if status >= 500 else ErrorCode.INVALID_REQUEST)
     default = MESSAGES[code]
     if isinstance(exc, FieldValidationError):
-        return _response(request, 422, ErrorCode.VALIDATION_ERROR, exc.detail,
-                         issues=[exc.issue], headers=exc.headers)
+        return _response(request, status, exc.code, exc.detail,
+                         issues=exc.issues, headers=exc.headers)
     if status >= 500:
         detail = default
         if exc.detail == {"status": "not_ready", "database": "unavailable"}:
@@ -239,10 +261,85 @@ def _safe_issue(raw: dict) -> ValidationIssue:
         kind = "validation_error"
     loc = [part if isinstance(part, int) or (isinstance(part, str) and _SAFE_LOC.fullmatch(part))
            else "field" for part in raw.get("loc", ())[:20]]
+    if kind == "extra_forbidden" and loc:
+        loc[-1] = "field"
     # Custom validator text/context may embed rejected passwords, OTPs or HTML.
     # Only use fixed messages; never serialize input, ctx, url or exc.body.
     messages = {
         "missing": "Field required",
+        "metadata_invalid": "Select a valid document format, jurisdiction, category and document type.",
+        "language_invalid": "Invalid language code",
+        "template_values": "Check the values against the template fields.",
+        "template_content": "Check the template content and field definitions.",
+
+        "recording_empty": "The recording file is empty.",
+        "recording_size": "Recording files must be 25 MB or smaller.",
+        "recording_format": "Unsupported audio format.",
+        "html_type": "Formatted content must be HTML text.",
+        "legal_detail_key": "A legal draft detail field is invalid.",
+        "legal_detail_text": "Each legal draft detail must be text up to 2,000 characters.",
+        "html_validation": "Formatted content could not be validated. Please try again.",
+        "html_required": "A valid formatted document is required.",
+
+        "null_preference": "Preference values cannot be null.",
+        "template_invalid": "Check the template field value.",
+        "employee_same": "Select another employee.",
+        "employee_ineligible": "Recipient must be active with client and case viewing permissions.",
+        "lawyer_permissions": "Lawyer requires clients.view and cases.view permissions.",
+        "association_client_required": "Select a client before selecting a case.",
+        "case_client_mismatch": "Case does not belong to the selected client.",
+        "create_case_invalid": "New case requires a client and legal document without an existing case.",
+        "undeclared_fields": "Undeclared input fields.",
+        "protected_field": "Use the protected field or case update workflow.",
+        "occupation_length": "Occupation exceeds maximum length.",
+        "birth_future": "Date of birth cannot be in the future.",
+        "confirmation_schema_required": "No-fields confirmation requires a field schema.",
+        "no_fields_required": "Explicit no-fields confirmation is required.",
+        "no_fields_conflict": "No-fields confirmation cannot include configured fields.",
+        "schema_invalid": "Invalid template field schema.",
+        "adjustment_invalid": "Adjustment must be finite and nonzero.",
+        "adjustment_balance": "Adjusted fee is outside permitted balance.",
+        "discount_limit": "Percentage discount cannot exceed 100%.",
+        "adjustment_rounding": "Percentage adjustment rounds to zero.",
+        "cap_below_charges": "Revised cap cannot be below completed hearing charges.",
+        "base_below_allocations": "Revised base must remain positive and cover existing allocations.",
+        "waiver_schedule": "Full waiver of a dated agreement requires a schedule cancellation workflow.",
+        "adjustment_installments": "Reduction exceeds amendable future installments.",
+        "content_type": "Document content must be HTML text.",
+        "legal_mode_required": "Legal drafting preflight requires a legal document.",
+        "drafting_type": "The drafting_mode option must be true or false.",
+        "document_mode_invalid": "Choose either AI drafting or formatting-only mode.",
+        "document_type_required": "Select a legal document type before using legal drafting mode.",
+        "legal_details_type": "Legal draft details must be provided as an object.",
+        "legal_details_limit": "Too many legal draft details were provided.",
+
+        "schedule_case": "This schedule requires a case.",
+        "installment_required": "A positive installment amount is required.",
+        "due_required": "A first due date is required.",
+        "installment_total": "Custom installments must equal agreed fees.",
+        "custom_schedule": "Custom installments require custom schedule.",
+        "installment_limit": "Maximum 600 monthly installments.",
+        "installment_range": "Installment date out of range.",
+        "future_payment": "Payment date cannot be in the future.",
+        "future_expense": "Expense date cannot be in the future.",
+        "allocation_mode": "Choose automatic or manual allocation, not both.",
+        "allocation_total": "Allocations exceed payment amount.",
+        "allocation_duplicate": "Duplicate allocation target.",
+        "allocation_billable": "Expense is not billable.",
+        "expense_balance": "Allocation exceeds remaining expense.",
+        "fee_balance": "Allocation exceeds remaining fee.",
+        "credit_balance": "Allocation exceeds available credit.",
+        "decimal_whole_digits": "Amount is too large",
+        "date_type": "Enter a valid date",
+        "string_pattern_mismatch": "Check the required format.",
+        "adjustment_zero": "Adjustment cannot be zero.",
+        "discount_range": "Percentage discount cannot exceed 100%.",
+        "reminder_offsets": "Offsets must be unique and between -365 and 365.",
+        "list_type": "Enter a list.",
+        "bool_parsing": "Select yes or no.",
+        "too_long": "Too many items.",
+        "too_short": "Add the required items.",
+
         "blank_required": "Field required",
         "string_type": "Enter text",
         "uuid_parsing": "Select a valid record",
@@ -281,6 +378,14 @@ def _safe_issue(raw: dict) -> ValidationIssue:
         "date_parsing": "Enter a valid date",
         "literal_error": "Select a supported value",
         "extra_forbidden": "Unexpected field",
+        "evidence_required": "Record the reason for the reminder preference change.",
+        "category_required": "Enter a category name.",
+        "fee_filter": "All fees mode is only available for fee agreements.",
+        "file_size": "File must be nonempty and at most 25 MB.",
+        "file_format": "Only PDF, JPEG and PNG are currently supported.",
+        "audio_format": "Unsupported audio format.",
+        "audio_empty": "The uploaded audio file is empty.",
+        "audio_size": "Audio files must be 25 MB or smaller.",
         "json_invalid": "Invalid JSON",
     }
     return ValidationIssue(type=kind, loc=loc, msg=messages.get(kind, "Invalid value"))

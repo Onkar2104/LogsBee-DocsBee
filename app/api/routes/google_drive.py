@@ -1,4 +1,4 @@
-from app.core.api_errors import CodedHTTPException, ErrorCode
+from app.core.api_errors import CodedHTTPException, ErrorCode, FieldValidationError
 from app.api.openapi_responses import api_responses
 from app.schemas import response_contracts as contracts
 from fastapi import Response as OpenAPIResponse
@@ -472,12 +472,12 @@ def upload_recording(
 ):
     media_type = (file.content_type or "").split(";")[0].strip().lower()
     if media_type and media_type not in ALLOWED_RECORDING_TYPES:
-        raise HTTPException(status_code=415, detail="Unsupported audio format.")
+        raise FieldValidationError(["body", "file"], "recording_format", status=415)
     audio_bytes = file.file.read(MAX_RECORDING_SIZE + 1)
     if not audio_bytes:
-        raise HTTPException(status_code=400, detail="The recording file is empty.")
+        raise FieldValidationError(["body", "file"], "recording_empty", status=400)
     if len(audio_bytes) > MAX_RECORDING_SIZE:
-        raise HTTPException(status_code=413, detail="Recording files must be 25 MB or smaller.")
+        raise FieldValidationError(["body", "file"], "recording_size", status=413)
 
     if document_id:
         linked_document = db.get(Document, document_id)

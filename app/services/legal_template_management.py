@@ -3,6 +3,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from app.models.client import utc_now
 
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 
 from app.models.legal_template import LegalTemplate, LegalTemplateVersion
@@ -30,7 +31,7 @@ class LegalTemplateManagement:
         try:
             validate_placeholders(data.version.content_html, field_schema)
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["body", "version", "content_html"], "template_content") from exc
         template_id = uuid4()
         template = LegalTemplate(
             id=template_id, account_id=account_id, created_by=actor_id,

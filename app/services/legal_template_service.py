@@ -1,4 +1,5 @@
 """Authorized template discovery and deterministic system selection."""
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 from sqlalchemy import case, func, or_, select
 
@@ -39,7 +40,7 @@ class LegalTemplateService:
             try:
                 language = normalize_language(language_code)
             except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
+                raise FieldValidationError(["query", "language_code"], "language_invalid") from exc
             query = query.where(select(LegalTemplateVersion.id).where(
                 LegalTemplateVersion.template_id == LegalTemplate.id,
                 LegalTemplateVersion.language_code == language,
@@ -64,7 +65,7 @@ class LegalTemplateService:
         try:
             language = normalize_language(language_code)
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["query", "language_code"], "language_invalid") from exc
         template = db.scalar(query.where(
             LegalTemplate.template_scope == "system",
             LegalTemplate.template_kind == "primary",

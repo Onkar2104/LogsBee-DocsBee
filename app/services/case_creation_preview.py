@@ -2,6 +2,7 @@
 from datetime import date
 from types import SimpleNamespace
 
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 
 from app.services.template_content_storage import TemplateContentStorage
@@ -70,7 +71,7 @@ class CaseCreationPreview:
             missing = detect_missing_fields(TemplateContentStorage.resolve(db, template, version)["content_html"], version.field_schema,
                                             checked["values"])
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["body", "template", "values"], "template_values") from exc
         return {**rendered, **missing, "values": checked["values"],
                 "template_id": template.id, "version_id": version.id,
                 "document_language": version.language_code,

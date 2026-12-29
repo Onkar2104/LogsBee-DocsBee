@@ -1,4 +1,7 @@
 from app.api.openapi_responses import api_responses
+from app.schemas.validation import field_issue
+from app.core.api_errors import FieldValidationError
+from pydantic_core import PydanticCustomError
 from app.schemas import response_contracts as contracts
 from fastapi import Response as OpenAPIResponse
 
@@ -241,9 +244,9 @@ class FeeAdjustmentCreate(BaseModel):
     @model_validator(mode="after")
     def nonzero(self):
         if self.amount == 0:
-            raise ValueError("Adjustment cannot be zero.")
+            field_issue(self, "amount", "adjustment_zero", "Adjustment cannot be zero.")
         if self.percentage and self.amount < -100:
-            raise ValueError("Percentage discount cannot exceed 100%.")
+            field_issue(self, "amount", "discount_range", "Percentage discount cannot exceed 100%.")
         return self
 
 @router.post(
@@ -290,7 +293,7 @@ def payment_targets(client_id: UUID, case_id: UUID | None = None, kind: str = Qu
     if all_fees:
         PaymentAccessService.require_admin(user, "payments.view")
         if kind != "fee":
-            raise HTTPException(422, "All fees mode is only available for fee agreements.")
+            raise FieldValidationError(["query", "all_fees"], "fee_filter")
     model = FeeAgreement if kind == "fee" else ClientExpense
     q = PaymentAccessService.scope_query(db.query(model), model, user, "payments.view" if kind == "fee" else "payments.expenses.view").filter(model.client_id == client_id)
     if case_id is not None:
@@ -643,7 +646,7 @@ class ReminderSettingsRequest(BaseModel):
     @classmethod
     def validate_offsets(cls, values):
         if any(n < -365 or n > 365 for n in values) or len(set(values)) != len(values):
-            raise ValueError("Offsets must be unique and between -365 and 365.")
+            raise PydanticCustomError("reminder_offsets", "Offsets must be unique and between -365 and 365.")
         return sorted(values)
 
 def reminder_preferences(db,account_id):
@@ -721,7 +724,7 @@ def record_client_consent(client_id: UUID,data: ConsentRequest,db: Session=Depen
     client,actor = consent_client(db,user,client_id,True)
     recipient = registered_recipient(client,data.channel)
     if not data.evidence.strip():
-        raise HTTPException(422,"Record the reason for the reminder preference change.")
+        raise FieldValidationError(["body", "evidence"], "evidence_required")
     if data.granted and (client.is_archived or not recipient or recipient!=data.recipient):
         raise HTTPException(409,"Confirm the current registered contact of an active client.")
     db.add(ReminderConsent(account_id=client.account_id,client_id=client.id,actor_id=actor,channel=data.channel,granted=data.granted,recipient=recipient,evidence=data.evidence.strip(),created_at=datetime.now(timezone.utc)))
@@ -920,7 +923,7 @@ def add_expense_category(data: ExpenseCategoryCreate, db: Session = Depends(get_
     account_id, _ = PaymentAccessService.require_admin(user, "payments.expenses.manage")
     name = " ".join(data.name.split())
     if not name:
-        raise HTTPException(422, "Enter a category name.")
+        raise FieldValidationError(["body", "name"], "category_required")
     normalized = name.casefold()
     existing = next((value for value in expense_category_names(db, account_id)
                      if " ".join(value.split()).casefold() == normalized), None)

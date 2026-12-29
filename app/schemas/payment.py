@@ -65,6 +65,7 @@ class InitialAdvance(BaseModel):
     payment_date: date
     transaction_reference: str | None = Field(default=None, max_length=255)
     idempotency_key: str = Field(min_length=1, max_length=100)
+    _idempotency_key_required = field_validator("idempotency_key")(nonblank)
     notes: str | None = Field(default=None, max_length=5000)
 class PaymentCreate(InitialAdvance):
     client_id: UUID
@@ -74,6 +75,7 @@ class PaymentCreate(InitialAdvance):
 class CreditAllocate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_key: str = Field(min_length=1, max_length=100)
+    _request_key_required = field_validator("request_key")(nonblank)
     allocations: list[AllocationCreate] = Field(min_length=1, max_length=100)
 
 class InitialPaymentDetails(BaseModel):

@@ -1,4 +1,5 @@
 """Read-only previews using authorized template, client and case records."""
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 
 from app.repositories.legal_template_repository import LegalTemplateRepository as Repository
@@ -69,5 +70,5 @@ class LegalTemplatePreview:
             result = render_template(content, version.field_schema, values)
             missing = detect_missing_fields(content, version.field_schema, normalized)
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["body", "values"], "template_values") from exc
         return {**result, **missing, "values": normalized}

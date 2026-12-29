@@ -1,3 +1,4 @@
+from app.core.api_errors import FieldValidationError
 from app.api.openapi_responses import api_responses
 from app.schemas import response_contracts as contracts
 
@@ -70,12 +71,12 @@ def reassign(employee_id: uuid.UUID, data: Transfer, db: Session = Depends(get_d
     account, actor = scope(user)
     target = data.target_user_id
     if target == employee_id:
-        raise HTTPException(422, "Select another employee.")
+        raise FieldValidationError(["body", "target_user_id"], "employee_same")
     employee(token, account, employee_id)
     recipient = employee(token, account, target)
     member = logsbee_client.get_member_summary(token, target)
     if recipient.get("is_active") is not True or recipient.get("is_deleted") is not False or member.get("account_id") != str(account) or member.get("id") != str(target) or member.get("can_view_clients") is not True or member.get("can_view_cases") is not True:
-        raise HTTPException(422, "Recipient must be active with client and case viewing permissions.")
+        raise FieldValidationError(["body", "target_user_id"], "employee_ineligible")
     # Lock parent clients in deterministic order, matching existing assignment routes.
     db.query(Client).filter_by(account_id=account).order_by(Client.id).with_for_update().all()
     clients = db.query(ClientAssignment).filter_by(account_id=account, user_id=employee_id).all()
@@ -138,8 +139,9 @@ def update_employee_preferences(employee_id: uuid.UUID, payload: EmployeePrefere
                                 token: str = Depends(get_access_token)):
     verify_settings_target(user, token, employee_id)
     changes = payload.model_dump(exclude_unset=True)
-    if any(value is None for value in changes.values()):
-        raise HTTPException(422, "Preference values cannot be null.")
+    for field, value in changes.items():
+        if value is None:
+            raise FieldValidationError(["body", field], "null_preference")
     row = _get_or_create(db, employee_id)
     account, actor = scope(user)
     before = preference_values(row)

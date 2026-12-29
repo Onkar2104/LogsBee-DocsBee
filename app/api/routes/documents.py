@@ -1,4 +1,4 @@
-from app.core.api_errors import CodedHTTPException, ErrorCode
+from app.core.api_errors import FieldValidationError, CodedHTTPException, ErrorCode
 from app.api.openapi_responses import api_responses
 from app.schemas import response_contracts as contracts
 from fastapi import Response as OpenAPIResponse
@@ -91,7 +91,7 @@ def export_document_docx(
     document = DocumentService._get_visible_document(db, document_id, user)
     content_html = payload.get("content_html") if isinstance(payload, dict) else None
     if not isinstance(content_html, str):
-        raise HTTPException(status_code=422, detail="Document content must be HTML text.")
+        raise FieldValidationError(["body", "content"], "content_type")
     safe_html, _ = sanitize_editor_html(content_html)
     try:
         docx_bytes = html_to_docx(
@@ -134,7 +134,7 @@ def legal_draft_preflight(
     document = DocumentService._get_visible_document(db, document_id, user)
     _require_format_edit_access(db, document, user)
     if document.formatting_mode != "legal":
-        raise HTTPException(status_code=422, detail="Legal drafting preflight requires a legal document.")
+        raise FieldValidationError(["body", "formatting_mode"], "legal_mode_required")
     try:
         legal_context = get_legal_context(document.jurisdiction, document.legal_category, document.document_type)
     except (ValueError, TypeError) as exc:
@@ -158,11 +158,11 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
     payload = payload if isinstance(payload, dict) else {}
     drafting_mode_value = payload.get("drafting_mode", False)
     if not isinstance(drafting_mode_value, bool):
-        raise HTTPException(status_code=422, detail="The drafting_mode option must be true or false.")
+        raise FieldValidationError(["body", "drafting_mode"], "drafting_type")
     drafting_mode = drafting_mode_value
     document_mode = payload.get("document_mode", "format")
-    if document_mode not in {"format", "draft"}:
-        raise HTTPException(status_code=422, detail="Choose either AI drafting or formatting-only mode.")
+    if document_mode not in ("format", "draft"):
+        raise FieldValidationError(["body", "document_mode"], "document_mode_invalid")
     if drafting_mode and document_mode == "format":
         document_mode = "draft"
 
@@ -186,7 +186,7 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
                 candidate["legal_category"], candidate["document_type"],
             )
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise FieldValidationError(["body", "document_type"], "metadata_invalid") from exc
         if any(normalized[key] != getattr(document, key) for key in metadata_keys):
             raise HTTPException(409, "Save document classification settings before AI formatting.")
 
@@ -203,18 +203,18 @@ def format_document(document_id: uuid.UUID, payload: dict | None = None, db: Ses
         except (ValueError, TypeError) as exc:
             raise HTTPException(status_code=422, detail="Select a valid India legal category and document type before formatting.") from exc
     if drafting_mode and legal_context is None:
-        raise HTTPException(status_code=422, detail="Select a legal document type before using legal drafting mode.")
+        raise FieldValidationError(["body", "document_type"], "document_type_required")
     legal_draft_details = payload.get("legal_draft_details", {})
     if not isinstance(legal_draft_details, dict):
-        raise HTTPException(status_code=422, detail="Legal draft details must be provided as an object.")
+        raise FieldValidationError(["body", "legal_draft_details"], "legal_details_type")
     if len(legal_draft_details) > 30:
-        raise HTTPException(status_code=422, detail="Too many legal draft details were provided.")
+        raise FieldValidationError(["body", "legal_draft_details"], "legal_details_limit")
     clean_legal_draft_details = {}
     for field, value in legal_draft_details.items():
         if not isinstance(field, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,79}", field):
-            raise HTTPException(status_code=422, detail="A legal draft detail field is invalid.")
+            raise FieldValidationError(["body", "legal_draft_details"], "legal_detail_key")
         if not isinstance(value, str) or len(value) > 2000:
-            raise HTTPException(status_code=422, detail="Each legal draft detail must be text up to 2,000 characters.")
+            raise FieldValidationError(["body", "legal_draft_details"], "legal_detail_text")
         if value.strip():
             clean_legal_draft_details[field] = value.strip()
 
@@ -291,14 +291,14 @@ def create_document_version(document_id: uuid.UUID, payload: dict, db: Session =
         raise HTTPException(status_code=422, detail="Formatted content must be sent as an object.")
     content_html = payload.get("content_html")
     if not isinstance(content_html, str):
-        raise HTTPException(status_code=422, detail="Formatted content must be HTML text.")
+        raise FieldValidationError(["body", "content_html"], "html_type")
     try:
         html, plain_text = sanitize_editor_html(content_html)
     except (AttributeError, TypeError) as exc:
         # Keep document text and request bodies out of logs; this traceback records
         # only the failing code path so unexpected sanitizer errors can be diagnosed.
         logger.exception("Formatted-version sanitization failed (exception_type=%s)", type(exc).__name__)
-        raise HTTPException(status_code=422, detail="Formatted content could not be validated. Please try again.") from exc
+        raise FieldValidationError(["body", "content_html"], "html_validation") from exc
     latest = db.query(DocumentFormatVersion).filter(DocumentFormatVersion.document_id == document.id).order_by(DocumentFormatVersion.version_number.desc()).first()
     version = DocumentFormatVersion(
         document_id=document.id,
@@ -344,7 +344,7 @@ def replace_document_version(document_id: uuid.UUID, version_id: uuid.UUID, payl
     try:
         html, plain_text = sanitize_editor_html(payload.get("content_html"))
     except (AttributeError, TypeError):
-        raise HTTPException(status_code=422, detail="A valid formatted document is required.")
+        raise FieldValidationError(["body", "content_html"], "html_required")
     version.canonical_content_sha256 = None
     if version.fallback_created_at is None:
         version.fallback_created_at = datetime.now(timezone.utc)

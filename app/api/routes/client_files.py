@@ -104,13 +104,13 @@ def upload(client_id: uuid.UUID, file: UploadFile = File(...),
             raise FieldValidationError(["body", "case_id"], "case_selection_invalid")
     raw = file.file.read(MAX_SIZE + 1)
     if not raw or len(raw) > MAX_SIZE:
-        raise HTTPException(413, "File must be nonempty and at most 25 MB.")
+        raise FieldValidationError(["body", "file"], "file_size", status=413)
     # Only permit formats with recognizable signatures; never serve inline.
     formats = [(b"%PDF-", "application/pdf", ".pdf"), (b"\xff\xd8\xff", "image/jpeg", ".jpg"),
                (b"\x89PNG\r\n\x1a\n", "image/png", ".png")]
     match = next(((mime, ext) for sig, mime, ext in formats if raw.startswith(sig)), None)
     if not match:
-        raise HTTPException(415, "Only PDF, JPEG and PNG are currently supported.")
+        raise FieldValidationError(["body", "file"], "file_format", status=415)
     mime, ext = match
     name = (file.filename or "file").replace(chr(92), "/").split("/")[-1]
     name = "".join(c for c in name if c.isprintable())[:230]

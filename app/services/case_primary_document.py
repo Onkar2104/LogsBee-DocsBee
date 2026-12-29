@@ -2,6 +2,7 @@
 import json
 from uuid import uuid4
 
+from app.core.api_errors import FieldValidationError, TemplateValidationError
 from fastapi import HTTPException
 from sqlalchemy import select
 
@@ -52,15 +53,15 @@ class CasePrimaryDocument:
         try:
             checked = validate_values(version.field_schema, values, finalize=data.template.mode == "finalize")
             if not checked["valid"]:
-                raise HTTPException(422, checked["errors"])
+                raise TemplateValidationError(checked["errors"])
             rendered = render_template(TemplateContentStorage.resolve(db, template, version)["content_html"], version.field_schema, values,
                                        finalize=data.template.mode == "finalize")
             metadata = validate_document_metadata("legal", template.jurisdiction,
                                                   template.legal_category, template.document_type)
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["body", "values"], "template_values") from exc
         if rendered["content_html"] is None:
-            raise HTTPException(422, rendered["errors"])
+            raise TemplateValidationError(rendered["errors"])
         snapshot = {f.key: checked["values"].get(f.key) for f in schema.fields if not f.sensitive}
         document = Document(id=uuid4(), account_id=account_id, client_id=client.id,
             case_id=case.id, owner_user_id=actor_id, updated_by=actor_id,

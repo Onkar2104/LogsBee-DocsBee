@@ -1,6 +1,8 @@
 """Atomic database creation; external backup must run after commit."""
+from app.core.api_errors import FieldValidationError
 from datetime import datetime, timezone
 from uuid import uuid4
+from app.core.api_errors import TemplateValidationError
 from fastapi import HTTPException
 
 from app.models.client import ClientCase, CaseAssignment
@@ -36,7 +38,7 @@ class AtomicCaseCreation:
                     if not member or member.get("account_id") != str(account_id) or member.get("id") != str(target):
                         raise HTTPException(404, "Lawyer not found in your organization.")
                     if member.get("can_view_clients") is not True or member.get("can_view_cases") is not True:
-                        raise HTTPException(422, "Lawyer requires clients.view and cases.view permissions.")
+                        raise FieldValidationError(["body", "initial_lawyer_ids"], "lawyer_permissions")
             if data.draft is not None:
                 ClientService.get_visible(db, user, client_id, "clients.view", lock=True)
                 ClientService.require_permission(user, "cases.view")
@@ -46,9 +48,12 @@ class AtomicCaseCreation:
                 ClientService.get_visible(db, user, client_id, "clients.view", lock=True)
                 preview = CaseCreationPreview.prepare(db, user, client_id, data, lock=True)
                 if preview["errors"]:
-                    raise HTTPException(422, preview["errors"])
+                    raise TemplateValidationError(preview["errors"], creating_case=True)
                 if data.template.mode == "finalize" and not preview["ready_to_finalize"]:
-                    raise HTTPException(422, "Required template fields are missing.")
+                    raise TemplateValidationError(
+                        {field["key"]: "Required field is missing" for field in preview["missing_required_fields"]},
+                        creating_case=True,
+                    )
                 data = data.model_copy(update={"template": data.template.model_copy(update={
                     "template_id": preview["template_id"], "version_id": preview["version_id"]})})
                 version = CaseTemplateSelectionService.resolve(db, user, data, lock=True)["version"]

@@ -1,5 +1,6 @@
 import uuid
 
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 from sqlalchemy import or_, exists
 from app.models.client import CaseAssignment
@@ -14,7 +15,7 @@ class DocumentAssociationService:
     def validate(db, user, client_id, case_id, lock=False):
         if client_id is None:
             if case_id is not None:
-                raise HTTPException(422, "Select a client before selecting a case.")
+                raise FieldValidationError(["body", "client_id"], "association_client_required")
             return
         client = ClientService.get_visible(db, user, client_id, "clients.view", lock=lock)
         if client.is_archived:
@@ -22,7 +23,7 @@ class DocumentAssociationService:
         if case_id is not None:
             case, _ = CaseService.get_visible(db, user, case_id, "cases.view", lock=lock)
             if case.client_id != client.id:
-                raise HTTPException(422, "Case does not belong to the selected client.")
+                raise FieldValidationError(["body", "case_id"], "case_client_mismatch")
             if case.is_archived:
                 raise HTTPException(409, "Cannot link documents to an archived case.")
 
