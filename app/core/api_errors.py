@@ -152,7 +152,6 @@ class FieldValidationError(HTTPException):
         self.issues = [issue]
         super().__init__(status_code=status, detail=issue.msg)
 
-
     def prepend_body(self, *fields: str):
         for issue in self.issues:
             if issue.loc[:1] == ["body"]:
@@ -189,6 +188,7 @@ _UNSAFE_DETAIL = re.compile(
     r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"
 )
 _SAFE_PERMISSION = re.compile(r"[a-zA-Z0-9_.:-]{1,100}\Z")
+_DETAIL_KEY = re.compile(r"details\.[a-z][a-z0-9_]{0,79}\Z")
 _SAFE_LOC = re.compile(r"[a-zA-Z_][a-zA-Z0-9_.-]{0,79}\Z")
 
 
@@ -259,14 +259,36 @@ def _safe_issue(raw: dict) -> ValidationIssue:
     kind = str(raw.get("type", "validation_error"))
     if not _SAFE_LOC.fullmatch(kind):
         kind = "validation_error"
-    loc = [part if isinstance(part, int) or (isinstance(part, str) and _SAFE_LOC.fullmatch(part))
-           else "field" for part in raw.get("loc", ())[:20]]
+    # A declared details key can include 80 characters after the namespace.
+    loc = [
+        part if isinstance(part, int) or (
+            isinstance(part, str) and (_SAFE_LOC.fullmatch(part) or _DETAIL_KEY.fullmatch(part))
+        ) else "field"
+        for part in raw.get("loc", ())[:20]
+    ]
     if kind == "extra_forbidden" and loc:
         loc[-1] = "field"
     # Custom validator text/context may embed rejected passwords, OTPs or HTML.
     # Only use fixed messages; never serialize input, ctx, url or exc.body.
     messages = {
         "missing": "Field required",
+        "case_record_value": "Update this value in the case or client form.",
+        "pagination_invalid": "Invalid pagination.",
+        "template_filter": "Invalid template filter.",
+        "search_length": "Search exceeds maximum length.",
+        "version_language": "Create a new version for a different language.",
+        "template_case_mismatch": "Template does not match the case type.",
+        "phone_conflict": "A client with this phone number already exists in your organization.",
+        "employee_assignment_exists": "User is already assigned to this client.",
+        "template_case_type": "Unsupported legal category or case type.",
+        "primary_document_type": "Primary document type must match the case type.",
+        "supporting_document_type": "Unsupported supporting document type.",
+        "audio_header": "The audio content does not match the selected format.",
+        "file_header": "The supporting file does not match its media type.",
+        "language_blank": "Select a language or omit this option.",
+        "audio_provider": "Check the transcription provider configuration.",
+        "audio_processing": "Could not transcribe this audio. Check the selected provider setup and try a clearer recording.",
+
         "metadata_invalid": "Select a valid document format, jurisdiction, category and document type.",
         "language_invalid": "Invalid language code",
         "template_values": "Check the values against the template fields.",

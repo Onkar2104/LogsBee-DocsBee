@@ -1,10 +1,11 @@
 from app.api.openapi_responses import api_responses
+from app.schemas.audio import validate_audio
 from app.core.api_errors import FieldValidationError
 from app.schemas import response_contracts as contracts
 
 import logging
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.current_user import get_current_user
@@ -45,13 +46,14 @@ def transcribe_audio(
     if len(audio_bytes) > MAX_AUDIO_SIZE:
         raise FieldValidationError(["body", "file"], "audio_size", status=413)
 
+    validate_audio(audio_bytes, media_type, language)
     filename = file.filename or "recording.webm"
     try:
         result = TranscriptionService.transcribe(audio_bytes, filename, language)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Check the transcription provider configuration.") from exc
+        raise FieldValidationError(["body", "file"], "audio_provider", status=400) from exc
     except Exception as exc:
-        logger.exception("Audio transcription failed")
-        raise HTTPException(status_code=422, detail="Could not transcribe this audio. Check the selected provider setup and try a clearer recording.") from exc
+        logger.warning("Audio transcription failed: %s", type(exc).__name__)
+        raise FieldValidationError(["body", "file"], "audio_processing") from exc
 
     return result

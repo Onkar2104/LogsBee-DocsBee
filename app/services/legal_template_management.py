@@ -21,12 +21,12 @@ class LegalTemplateManagement:
         account_id, actor_id = Repository.require_admin(user)
         entry = resolve_case_template(data.legal_category, data.case_type)
         if entry is None or entry["case_type"] != data.case_type:
-            raise HTTPException(422, "Unsupported legal category or case type.")
+            raise FieldValidationError(["body", "case_type"], "template_case_type")
         if data.template_kind == "primary":
             if data.document_type != entry["document_type"]:
-                raise HTTPException(422, "Primary document type must match the case type.")
+                raise FieldValidationError(["body", "document_type"], "primary_document_type")
         elif data.document_type not in SUPPORTING_TYPES or data.document_type == entry["document_type"]:
-            raise HTTPException(422, "Unsupported supporting document type.")
+            raise FieldValidationError(["body", "document_type"], "supporting_document_type")
         field_schema = data.version.field_schema.model_dump(mode="json")
         try:
             validate_placeholders(data.version.content_html, field_schema)

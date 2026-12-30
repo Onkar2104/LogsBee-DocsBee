@@ -453,3 +453,37 @@ def test_audio_restore_reloads_stale_identity_map(pg, monkeypatch):
         assert exc.value.status_code == 404
         assert old.is_deleted is False
         stale.rollback()
+
+
+def test_initial_settings_race(pg):
+    """Force both authenticated preference readers past the initial miss."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from sqlalchemy import event
+    from app.api.routes.preferences import _get_or_create
+    from app.models.user_settings import UserSettings
+
+    from app.models.user_preferences import UserPreferences
+
+    with pg.begin() as connection:
+        UserSettings.__table__.create(connection, checkfirst=True)
+        UserPreferences.__table__.create(connection, checkfirst=True)
+
+    reader = uuid4()
+    ready = Barrier(2, timeout=10)
+
+    def initialize():
+        with Session(pg) as db:
+            def synchronize_insert(session, context, instances):
+                if any(isinstance(item, UserSettings) for item in session.new):
+                    ready.wait()
+
+            event.listen(db, "before_flush", synchronize_insert)
+            return _get_or_create(db, reader).id
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        jobs = [workers.submit(initialize) for _ in range(2)]
+        ids = [job.result(timeout=15) for job in jobs]
+    assert ids[0] == ids[1]
+    with Session(pg) as db:
+        assert db.query(UserSettings).filter_by(user_id=reader).count() == 1

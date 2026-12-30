@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
+from app.core.api_errors import FieldValidationError
 from sqlalchemy.exc import IntegrityError
 
 from app.integrations.logsbee.client import logsbee_client
@@ -34,7 +35,7 @@ class ClientService:
         except IntegrityError as exc:
             db.rollback()
             if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "uq_clients_account_phone":
-                raise HTTPException(409, "A client with this phone number already exists in your organization.") from exc
+                raise FieldValidationError(["body", "phone_number"], "phone_conflict", status=409) from exc
             raise
 
     @classmethod
@@ -49,7 +50,7 @@ class ClientService:
             except IntegrityError as exc:
                 db.rollback()
                 if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "uq_clients_account_phone":
-                    raise HTTPException(409, "A client with this phone number already exists in your organization.") from exc
+                    raise FieldValidationError(["body", "phone_number"], "phone_conflict", status=409) from exc
                 raise
             db.add(ClientAssignment(account_id=account_id, client_id=client.id, user_id=user_id, assigned_by=user_id))
         if data.payment_details is not None:
@@ -128,7 +129,7 @@ class ClientService:
         if client.is_archived:
             raise HTTPException(409, "Restore the client before assigning users.")
         if ClientRepository.get_assignment(db, client, target_user_id):
-            raise HTTPException(409, "User is already assigned to this client.")
+            raise FieldValidationError(["body", "user_id"], "employee_assignment_exists", status=409)
         assignment = ClientAssignment(
             account_id=client.account_id, client_id=client.id,
             user_id=target_user_id, assigned_by=uuid.UUID(user.id),
@@ -139,7 +140,7 @@ class ClientService:
         except IntegrityError as exc:
             db.rollback()
             if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "uq_client_assignment_user":
-                raise HTTPException(409, "User is already assigned to this client.") from exc
+                raise FieldValidationError(["body", "user_id"], "employee_assignment_exists", status=409) from exc
             raise
         db.refresh(assignment)
         return assignment

@@ -1,3 +1,4 @@
+from app.schemas.audio import validate_audio
 from app.core.api_errors import CodedHTTPException, ErrorCode, FieldValidationError
 from app.api.openapi_responses import api_responses
 from app.schemas import response_contracts as contracts
@@ -479,6 +480,7 @@ def upload_recording(
     if len(audio_bytes) > MAX_RECORDING_SIZE:
         raise FieldValidationError(["body", "file"], "recording_size", status=413)
 
+    validate_audio(audio_bytes, media_type, language)
     if document_id:
         linked_document = db.get(Document, document_id)
         if not linked_document or linked_document.is_deleted or str(linked_document.owner_user_id) != user.id:

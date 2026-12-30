@@ -112,6 +112,10 @@ def upload(client_id: uuid.UUID, file: UploadFile = File(...),
     if not match:
         raise FieldValidationError(["body", "file"], "file_format", status=415)
     mime, ext = match
+    declared = (file.content_type or "").split(";")[0].strip().lower()
+    aliases = {"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg", "image/x-png": "image/png"}
+    if declared not in ("", "application/octet-stream") and aliases.get(declared, declared) != mime:
+        raise FieldValidationError(["body", "file"], "file_header", status=415)
     name = (file.filename or "file").replace(chr(92), "/").split("/")[-1]
     name = "".join(c for c in name if c.isprintable())[:230]
     name = name.rsplit(".", 1)[0] + ext

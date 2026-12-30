@@ -17,12 +17,13 @@ class LegalTemplateService:
                        preferred_case_type=None):
         query = Repository.visible_query(user, include_managed=include_managed)
         if not 1 <= page <= 100000 or not 1 <= page_size <= 100:
-            raise HTTPException(422, "Invalid pagination.")
+            raise FieldValidationError(["query", "page" if not 1 <= page <= 100000 else "page_size"], "pagination_invalid")
         if template_kind not in (None, "primary", "supporting") or template_scope not in (None, "system", "custom"):
-            raise HTTPException(422, "Invalid template filter.")
+            key = "template_kind" if template_kind not in (None, "primary", "supporting") else "template_scope"
+            raise FieldValidationError(["query", key], "template_filter")
         if search:
             if len(search) > 255:
-                raise HTTPException(422, "Search exceeds maximum length.")
+                raise FieldValidationError(["query", "search"], "search_length")
             term = search.strip()
             query = query.where(or_(LegalTemplate.name.icontains(term, autoescape=True),
                                     LegalTemplate.legal_category.icontains(term, autoescape=True),

@@ -45,7 +45,8 @@ class ClientFields(BaseModel):
     def validate_email(cls, value):
         if not value:
             return None
-        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+        # A dot must separate nonempty atoms, also for optional PATCH values.
+        if not re.fullmatch(r"[^.\s@]+(?:\.[^.\s@]+)*@[^.\s@]+(?:\.[^.\s@]+)+", value):
             raise PydanticCustomError("email_invalid", "Enter a valid email address.")
         return value
 

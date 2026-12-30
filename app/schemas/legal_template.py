@@ -38,7 +38,10 @@ class TemplateVersionCreate(TemplateRequest):
 
     @model_validator(mode="after")
     def check_content(self):
-        validate_placeholders(self.content_html, self.field_schema.model_dump(mode="json"))
+        try:
+            validate_placeholders(self.content_html, self.field_schema.model_dump(mode="json"))
+        except ValueError:
+            field_issue(self, "content_html", "template_content", "Check template placeholders.")
         return self
 
 

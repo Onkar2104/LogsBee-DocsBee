@@ -20,7 +20,7 @@ class LegalTemplateVersions:
         query = Repository.version_query(db, user, template_id,
                                          include_managed=include_managed)
         if not 1 <= page <= 100000 or not 1 <= page_size <= 100:
-            raise HTTPException(422, "Invalid pagination.")
+            raise FieldValidationError(["query", "page" if not 1 <= page <= 100000 else "page_size"], "pagination_invalid")
         if language_code is not None:
             try:
                 language = normalize_language(language_code)
@@ -89,7 +89,7 @@ class LegalTemplateVersions:
             raise HTTPException(409, "Use the template workspace to edit this draft.")
         language, schema = cls._validated(data)
         if language != version.language_code:
-            raise HTTPException(422, "Create a new version for a different language.")
+            raise FieldValidationError(["body", "language_code"], "version_language")
         TemplateContentStorage.reopen_for_write(db, template, version)
         version.content_html = data.content_html
         version.field_schema = schema
