@@ -1,4 +1,4 @@
-from app.core.api_errors import CodedHTTPException, ErrorCode
+from app.core.api_errors import FieldValidationError, CodedHTTPException, ErrorCode
 import uuid
 from datetime import datetime, timezone
 
@@ -60,13 +60,13 @@ class DocumentService:
                 data.formatting_mode, data.jurisdiction, data.legal_category, data.document_type
             )
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise FieldValidationError(["body", "document_type"], "metadata_invalid") from exc
         from app.services.document_association_service import DocumentAssociationService
         DocumentAssociationService.validate(db, user, data.client_id, data.case_id)
         if data.create_case:
             from app.services.client_service import ClientService
             if not data.client_id or data.case_id or legal_metadata["formatting_mode"] != "legal":
-                raise HTTPException(422, "New case requires a client and legal document without an existing case.")
+                raise FieldValidationError(["body", "create_case"], "create_case_invalid")
             for permission in ("cases.create", "cases.view"):
                 ClientService.get_visible(db, user, data.client_id, permission)
         # Persist first; the scheduled backup worker processes pending content.
@@ -473,7 +473,7 @@ class DocumentService:
                     candidate["legal_category"], candidate["document_type"],
                 ))
             except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
+                raise FieldValidationError(["body", "document_type"], "metadata_invalid") from exc
         title = changes.get("title", document.title)
         content = changes.get("content")
         was_external = document.fallback_created_at is None

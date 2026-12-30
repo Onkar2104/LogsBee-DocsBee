@@ -127,3 +127,13 @@ Feature-specific codes are set explicitly at selected business-error call sites;
 python -m pytest -q tests/test_standardized_api_errors.py tests/test_openapi_response_contracts.py
 ```
 and the complete regression suite before deployment.
+
+## Request validation
+
+See the [API validation matrix](docs/validation-coverage.md) for operations, request models, declared constraints and verification gaps. Inspect the generated OpenAPI specification for the current contract. The 422 examples include indexed allocations and multiple simultaneous issues.
+
+Use FastAPI parameter types for identifiers, filters and pagination. Declare write contracts in app/schemas or beside the route model. Keep patch omission, explicit null and optional blank values distinct according to the existing model. Place field constraints on the field, use field_issue for conditional Pydantic failures and use FieldValidationError for service rules after access checks. Preserve account filters, duplicate checks, transactions, idempotency and existing status codes. A nested service can prepend the parent field before rethrowing. For dynamic template values pass the validated schema error map to TemplateValidationError.
+
+The handlers in app/core/api_errors.py preserve success, code, message, data, detail, errors and request_id. A rejected request may contain several errors. Each has a loc array such as `["body", "allocations", 0, "amount"]`, a stable type and a fixed msg. Consumers should prefer errors and fall back to detail. Some legacy business and provider failures provide a general detail only. The response header includes X-Request-ID. Add new public validation messages to the fixed table. Exclude submitted input, exception context and provider response text. Keep permission and resource access checks ahead of service validation.
+
+Exercise each new field with a valid value, missing or null input, the accepted limits and an invalid direct HTTP request. Check field locations and redaction in tests/test_field_validation.py. Run the full pytest suite with an unused temporary directory. The PostgreSQL tests require dedicated local test databases. Set VOICEDOCS_TEST_DATABASE_URL for the fixture-managed schema and VOICEDOCS_TEMPLATE_TEST_DATABASE_URL for a separate migrated database. Use the postgresql+psycopg driver with a local host and a database name ending in _test.

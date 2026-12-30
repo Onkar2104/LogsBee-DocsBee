@@ -1,4 +1,6 @@
 from app.schemas.payment import InitialPaymentDetails
+from app.schemas.validation import field_issue
+from pydantic_core import PydanticCustomError
 import uuid
 from fastapi import HTTPException
 from datetime import date, datetime
@@ -25,7 +27,7 @@ class CaseFields(BaseModel):
     @classmethod
     def required(cls, value):
         if value is None or not value.strip():
-            raise ValueError("This field is required.")
+            raise PydanticCustomError("blank_required", "This field is required.")
         return value
 
     @field_validator("case_number", "court_name", "description", check_fields=False)
@@ -48,7 +50,8 @@ class CaseCreate(CaseFields):
 
     @model_validator(mode="after")
     def check_dates(self):
-        validate_dates(self.filing_date, self.next_hearing_date)
+        if self.filing_date and self.next_hearing_date and self.next_hearing_date < self.filing_date:
+            field_issue(self, "next_hearing_date", "date_order", "Next hearing date cannot precede filing date.")
         return self
 
 
@@ -73,7 +76,7 @@ class CaseTemplateSelection(BaseModel):
     @model_validator(mode="after")
     def check_selection(self):
         if self.version_id is not None and self.template_id is None:
-            raise ValueError("Template ID is required when selecting a version.")
+            field_issue(self, "template_id", "template_id_required", "Template ID is required when selecting a version.")
         return self
 
 
@@ -99,17 +102,17 @@ class CaseDraftSelection(BaseModel):
         try:
             html, plain = sanitize_editor_html(value)
         except HTTPException as exc:
-            raise ValueError("Draft content is empty or invalid.") from exc
+            raise PydanticCustomError("draft_content_invalid", "Draft content is empty or invalid.") from exc
         if not plain.translate({0x200B: None, 0xFEFF: None, 0x2060: None}).strip():
-            raise ValueError("Draft content is required.")
+            raise PydanticCustomError("blank_required", "Draft content is required.")
         return html
 
     @model_validator(mode="after")
     def require_verification(self):
         if self.formatted_content is not None and not self.formatted_verified:
-            raise ValueError("Verify formatted draft content before creating the case.")
+            field_issue(self, "formatted_verified", "draft_verification_required", "Verify formatted draft content before creating the case.")
         if self.formatted_verified and self.formatted_content is None:
-            raise ValueError("No formatted draft content was provided.")
+            field_issue(self, "formatted_content", "draft_verification_without_content", "No formatted draft content was provided.")
         return self
 
 
@@ -132,11 +135,11 @@ class CaseCreationRequest(CaseCreate):
     @model_validator(mode="after")
     def check_template_options(self):
         if self.template is not None and self.draft is not None:
-            raise ValueError("Select either a template or a draft, not both.")
+            field_issue(self, "template", "template_or_draft", "Select either a template or a draft, not both.")
         if self.template is not None and not self.legal_category:
-            raise ValueError("Legal category is required for template-based creation.")
+            field_issue(self, "legal_category", "template_category_required", "Legal category is required for template-based creation.")
         if len(set(self.initial_lawyer_ids)) != len(self.initial_lawyer_ids):
-            raise ValueError("Duplicate lawyer assignments are not allowed.")
+            field_issue(self, "initial_lawyer_ids", "duplicate_lawyers", "Duplicate lawyer assignments are not allowed.")
         return self
 
     def legacy_case_data(self) -> CaseCreate:
@@ -165,9 +168,9 @@ class CaseOutcomeUpdate(BaseModel):
     @model_validator(mode="after")
     def validate_outcome(self):
         if (self.outcome == "pending") != (self.outcome_date is None):
-            raise ValueError("Decision date is required for non-pending outcomes only.")
+            field_issue(self, "outcome_date", "outcome_date_required", "Decision date is required for non-pending outcomes only.")
         if self.outcome_date and self.outcome_date > date.today():
-            raise ValueError("Decision date cannot be in the future.")
+            field_issue(self, "outcome_date", "outcome_future_date", "Decision date cannot be in the future.")
         return self
 
 

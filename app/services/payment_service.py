@@ -1,4 +1,4 @@
-from app.core.api_errors import CodedHTTPException, ErrorCode
+from app.core.api_errors import FieldValidationError, CodedHTTPException, ErrorCode
 from decimal import Decimal
 from uuid import uuid4
 from datetime import datetime, timezone
@@ -57,18 +57,18 @@ class PaymentService:
         if client.is_archived:
             raise HTTPException(409,"Restore archived client first.")
         if data.payment_date > datetime.now(ZoneInfo("Asia/Kolkata")).date():
-            raise HTTPException(422, "Payment date cannot be in the future.")
+            raise FieldValidationError(["body", "payment_date"], "future_payment")
         existing = db.query(PaymentTransaction).filter_by(account_id=account_id, idempotency_key=data.idempotency_key).one_or_none()
         if existing:
             raise CodedHTTPException(409, "Payment request already recorded.", code=ErrorCode.PAYMENT_ALREADY_RECORDED)
         if data.auto_allocate_case_id is not None:
             if data.allocations:
-                raise HTTPException(422, "Choose automatic or manual allocation, not both.")
+                raise FieldValidationError(["body", "allocations"], "allocation_mode")
             data = data.model_copy(update={"allocations": cls.case_allocations(db, account_id, client.id, data.auto_allocate_case_id, data.amount)})
         if sum((a.amount for a in data.allocations), ZERO) > data.amount:
-            raise CodedHTTPException(422, "Allocations exceed payment amount.", code=ErrorCode.INVALID_PAYMENT_AMOUNT)
+            raise FieldValidationError(["body", "allocations"], "allocation_total", code=ErrorCode.INVALID_PAYMENT_AMOUNT)
         if len({(a.fee_agreement_id, a.expense_id) for a in data.allocations}) != len(data.allocations):
-            raise HTTPException(422, "Duplicate allocation target.")
+            raise FieldValidationError(["body", "allocations"], "allocation_duplicate")
         cls.validate_allocations(db, account_id, data.client_id, data.allocations)
         tx = PaymentTransaction(account_id=account_id, recorded_by=actor, **data.model_dump(exclude={"allocations", "auto_allocate_case_id"}))
         db.add(tx)
@@ -132,7 +132,7 @@ class PaymentService:
             if case.is_archived:
                 raise CodedHTTPException(409, "Case is archived.", code=ErrorCode.CASE_ALREADY_ARCHIVED)
         if data.expense_date > datetime.now(ZoneInfo("Asia/Kolkata")).date():
-            raise HTTPException(422, "Expense date cannot be in the future.")
+            raise FieldValidationError(["body", "expense_date"], "future_expense")
         expense = ClientExpense(account_id=account_id, created_by=actor, **data.model_dump(exclude={"apply_available_credit"}))
         db.add(expense)
         db.flush()
@@ -199,18 +199,18 @@ class PaymentService:
     @staticmethod
     def validate_allocations(db, account_id, client_id, allocations):
         if len({(a.fee_agreement_id, a.expense_id) for a in allocations}) != len(allocations):
-            raise HTTPException(422, "Duplicate allocation target.")
-        for a in allocations:
+            raise FieldValidationError(["body", "allocations"], "allocation_duplicate")
+        for index, a in enumerate(allocations):
             if a.expense_id is not None:
                 expense = db.query(ClientExpense).filter_by(account_id=account_id, client_id=client_id, id=a.expense_id).one_or_none()
                 if expense is None:
                     raise HTTPException(404, "Expense not found.")
                 PaymentService.require_active_target(db,account_id,client_id,expense)
                 if not expense.is_billable:
-                    raise HTTPException(422, "Expense is not billable.")
+                    raise FieldValidationError(["body", "allocations", index, "expense_id"], "allocation_billable")
                 paid = db.query(func.coalesce(func.sum(PaymentAllocation.amount), 0)).filter(PaymentAllocation.transaction_id.in_(db.query(PaymentTransaction.id).filter(PaymentTransaction.account_id == account_id, PaymentTransaction.reversed_at.is_(None)))).filter_by(account_id=account_id, client_id=client_id, expense_id=expense.id).scalar()
                 if paid + a.amount > expense.amount:
-                    raise CodedHTTPException(422, "Allocation exceeds remaining expense.", code=ErrorCode.INVALID_PAYMENT_AMOUNT)
+                    raise FieldValidationError(["body", "allocations", index, "amount"], "expense_balance", code=ErrorCode.INVALID_PAYMENT_AMOUNT)
                 continue
             fee = db.query(FeeAgreement).filter_by(account_id=account_id, client_id=client_id, id=a.fee_agreement_id).one_or_none()
             if fee is None:
@@ -222,7 +222,7 @@ class PaymentService:
                 limit += db.query(func.coalesce(func.sum(PaymentInstallment.amount), 0)).filter_by(account_id=account_id, client_id=client_id, fee_agreement_id=fee.id, trigger_type="hearing_additional").scalar()
             limit += db.query(func.coalesce(func.sum(PaymentAdjustment.amount), 0)).filter_by(account_id=account_id, client_id=client_id, fee_agreement_id=fee.id).scalar()
             if paid + a.amount > limit:
-                raise CodedHTTPException(422, "Allocation exceeds remaining fee.", code=ErrorCode.INVALID_PAYMENT_AMOUNT)
+                raise FieldValidationError(["body", "allocations", index, "amount"], "fee_balance", code=ErrorCode.INVALID_PAYMENT_AMOUNT)
 
     @classmethod
     def allocate_credit(cls, db, user, transaction_id, data):
@@ -243,7 +243,7 @@ class PaymentService:
         allocated = db.query(func.coalesce(func.sum(PaymentAllocation.amount), 0)).filter_by(account_id=account_id, client_id=tx.client_id, transaction_id=tx.id).scalar()
         amount = sum((a.amount for a in data.allocations), ZERO)
         if amount > tx.amount - allocated:
-            raise CodedHTTPException(422, "Allocation exceeds available credit.", code=ErrorCode.INVALID_PAYMENT_AMOUNT)
+            raise FieldValidationError(["body", "allocations"], "credit_balance", code=ErrorCode.INVALID_PAYMENT_AMOUNT)
         cls.validate_allocations(db, account_id, tx.client_id, data.allocations)
         event = PaymentCreditEvent(account_id=account_id, client_id=tx.client_id, transaction_id=tx.id, request_key=data.request_key, actor_id=actor, amount=amount, details=[{"fee_agreement_id":str(a.fee_agreement_id) if a.fee_agreement_id else None,"expense_id":str(a.expense_id) if a.expense_id else None,"amount":str(a.amount)} for a in data.allocations])
         db.add(event)
@@ -260,13 +260,13 @@ class PaymentService:
     def calculate_adjustment(previous_total, amount, percentage=False):
         from decimal import ROUND_HALF_UP
         if not amount.is_finite() or amount == ZERO:
-            raise HTTPException(422, "Adjustment must be finite and nonzero.")
+            raise FieldValidationError(["body", "amount"], "adjustment_invalid")
         if percentage:
             if amount < -100:
-                raise HTTPException(422, "Percentage discount cannot exceed 100%.")
+                raise FieldValidationError(["body", "amount"], "discount_limit")
             amount = (previous_total * amount / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if amount == ZERO:
-                raise HTTPException(422, "Percentage adjustment rounds to zero.")
+                raise FieldValidationError(["body", "amount"], "adjustment_rounding")
         return amount
 
     @classmethod
@@ -298,12 +298,12 @@ class PaymentService:
         amount = cls.calculate_adjustment(previous_total, data.amount, getattr(data, "percentage", False))
         new_total = previous_total + amount
         if new_total < paid or new_total > Decimal("999999999999.99"):
-            raise HTTPException(422, "Adjusted fee is outside permitted balance.")
+            raise FieldValidationError(["body", "amount"], "adjustment_balance")
         previous_total = fee.agreed_amount + adjusted + hearing_charges
         if fee.payment_schedule == "hearing_fixed":
             accrued = db.query(func.coalesce(func.sum(PaymentInstallment.amount),0)).filter_by(account_id=account_id,client_id=fee.client_id,fee_agreement_id=fee.id).scalar()
             if new_total < accrued:
-                raise HTTPException(422,"Revised cap cannot be below completed hearing charges.")
+                raise FieldValidationError(["body", "amount"], "cap_below_charges")
         if fee.payment_schedule == "completion":
             if db.query(PaymentInstallment).filter_by(account_id=account_id,client_id=fee.client_id,fee_agreement_id=fee.id,event_key="completion").first():
                 raise HTTPException(409,"Confirmed completion charges require a separate correction workflow.")
@@ -311,7 +311,7 @@ class PaymentService:
             base = db.query(PaymentInstallment).filter_by(account_id=account_id,client_id=fee.client_id,fee_agreement_id=fee.id,event_key="base").one_or_none()
             revised_base = new_total-hearing_charges
             if revised_base <= ZERO or revised_base < paid:
-                raise HTTPException(422,"Revised base must remain positive and cover existing allocations.")
+                raise FieldValidationError(["body", "amount"], "base_below_allocations")
             if base is None:
                 if previous_total-hearing_charges != ZERO:
                     raise HTTPException(409,"Existing base schedule is inconsistent.")
@@ -323,7 +323,7 @@ class PaymentService:
         if fee.payment_schedule == "once":
             installment = db.query(PaymentInstallment).filter_by(account_id=account_id,client_id=fee.client_id,fee_agreement_id=fee.id,event_key="base").one_or_none()
             if new_total == ZERO:
-                raise HTTPException(422, "Full waiver of a dated agreement requires a schedule cancellation workflow.")
+                raise FieldValidationError(["body", "amount"], "waiver_schedule")
             if installment is None:
                 if previous_total != ZERO or fee.first_due_date is None:
                     raise HTTPException(409, "Existing schedule is inconsistent.")
@@ -358,7 +358,7 @@ class PaymentService:
                 # separate cancellation workflow.
                 capacity = sum((x.amount-Decimal("0.01") for x in editable),ZERO)
                 if remaining > capacity:
-                    raise HTTPException(422,"Reduction exceeds amendable future installments.")
+                    raise FieldValidationError(["body", "amount"], "adjustment_installments")
                 for installment in reversed(editable):
                     reduction = min(remaining,installment.amount-Decimal("0.01"))
                     installment.amount -= reduction
@@ -380,8 +380,16 @@ class PaymentService:
         from app.schemas.payment import FeeCreate, PaymentCreate
         fee = None
         if details.fee is not None:
-            fee = cls.create_fee(db, user, FeeCreate(client_id=client_id, case_id=case_id, **details.fee.model_dump()), commit=False)
+            try:
+                fee = cls.create_fee(db, user, FeeCreate(client_id=client_id, case_id=case_id, **details.fee.model_dump()), commit=False)
+            except FieldValidationError as error:
+                error.prepend_body("payment_details", "fee")
+                raise
         if details.advance:
             amount = min(details.advance.amount, fee.agreed_amount) if fee is not None else ZERO
             allocations = [{"fee_agreement_id":fee.id,"amount":amount}] if amount > ZERO else []
-            cls.record(db, user, PaymentCreate(client_id=client_id, allocations=allocations, **details.advance.model_dump()), commit=False)
+            try:
+                cls.record(db, user, PaymentCreate(client_id=client_id, allocations=allocations, **details.advance.model_dump()), commit=False)
+            except FieldValidationError as error:
+                error.prepend_body("payment_details", "advance")
+                raise

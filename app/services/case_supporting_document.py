@@ -2,6 +2,7 @@
 import json
 from uuid import uuid4
 
+from app.core.api_errors import TemplateValidationError
 from fastapi import HTTPException
 from app.models.document import Document
 from app.services.case_service import CaseService
@@ -21,10 +22,14 @@ class CaseSupportingDocument:
             case, client = CaseService.get_visible(db, user, case_id, "cases.update", lock=True)
             result = CaseSupportingPreview.prepare(db, user, case_id, data.template_id,
                                                    data.version_id, data.values, lock=True)
-            if result["errors"] or result["content_html"] is None:
-                raise HTTPException(422, result["errors"] or "Invalid document.")
+            if result["errors"]:
+                raise TemplateValidationError(result["errors"])
+            if result["content_html"] is None:
+                raise HTTPException(422, "Invalid document.")
             if data.mode == "finalize" and not result["ready_to_finalize"]:
-                raise HTTPException(422, "Complete required document information.")
+                raise TemplateValidationError({
+                    field["key"]: "Required field is missing" for field in result["missing_required_fields"]
+                })
             template = LegalTemplateRepository.get_visible(db, user, data.template_id)
             version = LegalTemplateRepository.get_version(db, user, template.id, data.version_id)
             schema = TemplateFieldSchema.model_validate(version.field_schema)

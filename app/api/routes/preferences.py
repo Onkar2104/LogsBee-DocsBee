@@ -4,6 +4,7 @@ from app.schemas import response_contracts as contracts
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.current_user import get_current_user
@@ -49,7 +50,17 @@ def _get_or_create(db: Session, user_id):
             jurisdiction_country="IN",
         )
         db.add(settings_row)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            # Another first read can initialize this user's settings concurrently.
+            if getattr(exc.orig, "sqlstate", None) != "23505":
+                raise
+            existing = db.query(UserSettings).filter(UserSettings.user_id == user_id).first()
+            if existing is None:
+                raise
+            return existing
         db.refresh(settings_row)
     return settings_row
 

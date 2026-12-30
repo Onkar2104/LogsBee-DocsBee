@@ -1,4 +1,5 @@
 """Read-only previews using authorized template, client and case records."""
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 
 from app.repositories.legal_template_repository import LegalTemplateRepository as Repository
@@ -34,7 +35,7 @@ class LegalTemplatePreview:
             entry = resolve_case_template(case.legal_category, case.case_type)
             if (entry is None or entry["legal_category"] != template.legal_category
                     or entry["case_type"] != template.case_type):
-                raise HTTPException(422, "Template does not match the case type.")
+                raise FieldValidationError(["body", "version_id"], "template_case_mismatch")
             if case.is_archived:
                 raise HTTPException(409, "Archived cases cannot populate previews.")
         elif data.client_id is not None:
@@ -61,7 +62,7 @@ class LegalTemplatePreview:
                     raise ValueError("Undeclared or protected preview field.")
                 if key.startswith(("client.", "case.")) and not is_missing(values.get(key)):
                     if value != values[key]:
-                        raise ValueError("Existing profile or case values cannot be overridden in preview.")
+                        raise FieldValidationError(["body", "values", field.key], "protected_field")
                 values[key] = value
             checked = validate_values(version.field_schema, values)
             normalized = checked["values"]
@@ -69,5 +70,5 @@ class LegalTemplatePreview:
             result = render_template(content, version.field_schema, values)
             missing = detect_missing_fields(content, version.field_schema, normalized)
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["body", "values"], "template_values") from exc
         return {**result, **missing, "values": normalized}

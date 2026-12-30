@@ -1,6 +1,7 @@
 """Analyze custom template drafts outside database transactions."""
 import hashlib
 
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 from sqlalchemy import select
 
@@ -70,17 +71,17 @@ class WorkspaceAnalysis:
             # Confirmation is a request-level flag, not a storage argument.
             confirm_no_fields = draft.pop("confirm_no_fields", False)
             if confirm_no_fields and draft.get("field_schema") is None:
-                raise HTTPException(422, "No-fields confirmation requires a field schema.")
+                raise FieldValidationError(["body", "field_schema"], "confirmation_schema_required")
             if draft.get("field_schema") is not None:
                 from app.schemas.legal_template_fields import TemplateFieldSchema
                 try:
                     schema = TemplateFieldSchema.model_validate(draft["field_schema"])
                 except ValueError as exc:
-                    raise HTTPException(422, "Invalid template field schema.") from exc
+                    raise FieldValidationError(["body", "field_schema"], "schema_invalid") from exc
                 if not schema.fields and not confirm_no_fields:
-                    raise HTTPException(422, "Explicit no-fields confirmation is required.")
+                    raise FieldValidationError(["body", "confirm_no_fields"], "no_fields_required")
                 if schema.fields and confirm_no_fields:
-                    raise HTTPException(422, "No-fields confirmation cannot include configured fields.")
+                    raise FieldValidationError(["body", "confirm_no_fields"], "no_fields_conflict")
             version = LegalTemplateWorkspace.save_draft(db, user, template_id, **draft)
             version_id = version.id
             activated = LegalTemplateActivation.activate(db, user, template_id, version_id)

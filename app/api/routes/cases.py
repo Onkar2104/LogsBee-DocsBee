@@ -1,3 +1,4 @@
+from app.core.api_errors import FieldValidationError
 from app.api.openapi_responses import api_responses
 from app.schemas import response_contracts as contracts
 
@@ -230,7 +231,7 @@ def assign_lawyer(case_id: uuid.UUID, user_id: uuid.UUID,
     if not member or member.get("account_id") != str(case.account_id) or member.get("id") != str(user_id):
         raise HTTPException(404, "Lawyer not found in your organization.")
     if member.get("can_view_clients") is not True or member.get("can_view_cases") is not True:
-        raise HTTPException(422, "Lawyer requires clients.view and cases.view permissions.")
+        raise FieldValidationError(["path", "user_id"], "lawyer_permissions")
     if not db.query(CaseAssignment).filter_by(account_id=case.account_id, case_id=case.id, user_id=user_id).first():
         db.add(CaseAssignment(account_id=case.account_id, client_id=case.client_id, case_id=case.id,
                               user_id=user_id, assigned_by=uuid.UUID(user.id)))

@@ -2,7 +2,7 @@
 from calendar import monthrange
 from datetime import date
 from decimal import Decimal
-from fastapi import HTTPException
+from app.core.api_errors import FieldValidationError
 from app.models.payment import PaymentInstallment
 
 def monthly_date(start, offset):
@@ -17,28 +17,28 @@ class PaymentScheduleService:
         amount = data.installment_amount
         start = data.first_due_date
         if mode in ("hearing_fixed", "hearing_additional", "completion") and not data.case_id:
-            raise HTTPException(422, "This schedule requires a case.")
+            raise FieldValidationError(["body", "case_id"], "schedule_case")
         if mode in ("monthly", "hearing_fixed", "hearing_additional") and (amount is None or amount <= 0):
-            raise HTTPException(422, "A positive installment amount is required.")
+            raise FieldValidationError(["body", "installment_amount"], "installment_required")
         if mode in ("once", "monthly") and start is None:
-            raise HTTPException(422, "A first due date is required.")
+            raise FieldValidationError(["body", "first_due_date"], "due_required")
         if mode == "custom":
             if not data.custom_installments or sum((x.amount for x in data.custom_installments), Decimal("0")) != total:
-                raise HTTPException(422, "Custom installments must equal agreed fees.")
+                raise FieldValidationError(["body", "custom_installments"], "installment_total")
             return [(x.amount, x.due_date, "custom", f"custom:{i}") for i,x in enumerate(data.custom_installments)]
         if data.custom_installments:
-            raise HTTPException(422, "Custom installments require custom schedule.")
+            raise FieldValidationError(["body", "payment_schedule"], "custom_schedule")
         if mode == "monthly":
             rows = []
             remaining = total
             while remaining > 0:
                 if len(rows) >= 600:
-                    raise HTTPException(422, "Maximum 600 monthly installments.")
+                    raise FieldValidationError(["body", "installment_amount"], "installment_limit")
                 value = min(remaining, amount)
                 try:
                     due = monthly_date(start, len(rows))
                 except (ValueError, OverflowError) as exc:
-                    raise HTTPException(422, "Installment date out of range.") from exc
+                    raise FieldValidationError(["body", "first_due_date"], "installment_range") from exc
                 rows.append((value, due, "monthly", f"monthly:{len(rows)}"))
                 remaining -= value
             return rows

@@ -1,9 +1,11 @@
 from app.api.openapi_responses import api_responses
+from app.schemas.audio import validate_audio
+from app.core.api_errors import FieldValidationError
 from app.schemas import response_contracts as contracts
 
 import logging
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.current_user import get_current_user
@@ -37,20 +39,21 @@ def transcribe_audio(
 ):
     media_type = (file.content_type or "").split(";")[0].strip().lower()
     if media_type and media_type not in ALLOWED_AUDIO_TYPES:
-        raise HTTPException(status_code=415, detail="Unsupported audio format.")
+        raise FieldValidationError(["body", "file"], "audio_format", status=415)
     audio_bytes = file.file.read(MAX_AUDIO_SIZE + 1)
     if not audio_bytes:
-        raise HTTPException(status_code=400, detail="The uploaded audio file is empty.")
+        raise FieldValidationError(["body", "file"], "audio_empty", status=400)
     if len(audio_bytes) > MAX_AUDIO_SIZE:
-        raise HTTPException(status_code=413, detail="Audio files must be 25 MB or smaller.")
+        raise FieldValidationError(["body", "file"], "audio_size", status=413)
 
+    validate_audio(audio_bytes, media_type, language)
     filename = file.filename or "recording.webm"
     try:
         result = TranscriptionService.transcribe(audio_bytes, filename, language)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise FieldValidationError(["body", "file"], "audio_provider", status=400) from exc
     except Exception as exc:
-        logger.exception("Audio transcription failed")
-        raise HTTPException(status_code=422, detail="Could not transcribe this audio. Check the selected provider setup and try a clearer recording.") from exc
+        logger.warning("Audio transcription failed: %s", type(exc).__name__)
+        raise FieldValidationError(["body", "file"], "audio_processing") from exc
 
     return result

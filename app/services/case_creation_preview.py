@@ -2,6 +2,7 @@
 from datetime import date
 from types import SimpleNamespace
 
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 
 from app.services.template_content_storage import TemplateContentStorage
@@ -12,7 +13,7 @@ from app.services.case_template_selection import CaseTemplateSelectionService
 from app.services.legal_template_client_mapping import map_client_fields
 from app.services.legal_template_case_mapping import map_case_fields
 from app.services.legal_template_missing_fields import detect_missing_fields, is_missing
-from app.services.legal_template_value_validation import validate_values, normalize_value
+from app.services.legal_template_value_validation import validate_values, parse_submitted_field
 from app.services.legal_template_rendering import render_template
 
 
@@ -44,24 +45,24 @@ class CaseCreationPreview:
                 field = fields.get(key)
                 if field is None or field.sensitive:
                     raise ValueError("Undeclared or protected template field.")
-                value = normalize_value(field, raw)
+                value = parse_submitted_field(field, raw, creating_case=True)
                 if key.startswith("case."):
                     if value != values.get(key):
-                        raise ValueError("Enter case information in the case form.")
+                        raise FieldValidationError(["body", "template", "values", field.key], "case_record_value")
                     continue
                 if key.startswith("client."):
                     if value == values.get(key):
                         continue
                     if not is_missing(values.get(key)):
-                        raise ValueError("Existing client information cannot be overwritten.")
+                        raise FieldValidationError(["body", "template", "values", field.key], "protected_field")
                     if value is None:
                         continue
                     if key not in {"client.address", "client.date_of_birth", "client.occupation"}:
                         raise ValueError("Use the client profile form for identity or contact changes.")
                     if key == "client.date_of_birth" and date.fromisoformat(value) > date.today():
-                        raise ValueError("Date of birth cannot be in the future.")
+                        raise FieldValidationError(["body", "template", "values", "client.date_of_birth"], "birth_future")
                     if key == "client.occupation" and len(value) > 150:
-                        raise ValueError("Occupation exceeds maximum length.")
+                        raise FieldValidationError(["body", "template", "values", "client.occupation"], "occupation_length")
                     ClientService.get_visible(db, user, client.id, "clients.update", lock=lock)
                     profile_updates[key] = value
                 values[key] = value
@@ -70,7 +71,7 @@ class CaseCreationPreview:
             missing = detect_missing_fields(TemplateContentStorage.resolve(db, template, version)["content_html"], version.field_schema,
                                             checked["values"])
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["body", "template", "values"], "template_values") from exc
         return {**rendered, **missing, "values": checked["values"],
                 "template_id": template.id, "version_id": version.id,
                 "document_language": version.language_code,

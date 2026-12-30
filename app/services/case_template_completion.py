@@ -4,6 +4,7 @@ from hashlib import sha256
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
+from app.core.api_errors import TemplateValidationError
 from sqlalchemy import select
 from difflib import SequenceMatcher
 
@@ -157,8 +158,14 @@ class CaseTemplateCompletion:
             state = cls._state(db, case, client, version, doc, include_original=True)
             template_content = state.pop("_template_content")
             original = state.pop("_original")
-            if state["errors"] or (finalize and not state["ready_to_finalize"]):
-                raise HTTPException(422, "Resolve invalid or missing required fields first.")
+            issues = dict(state["errors"])
+            if finalize and not state["ready_to_finalize"]:
+                for field in state["missing_required_fields"]:
+                    issues.setdefault(field["key"], "Required field is missing")
+                if not issues:
+                    raise HTTPException(422, "Resolve invalid or missing required fields first.")
+            if issues:
+                raise TemplateValidationError(issues)
             preserved_version_id = None
             if refresh:
                 if expected_refresh_token != state["refresh_token"]:

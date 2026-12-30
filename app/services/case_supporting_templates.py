@@ -1,4 +1,5 @@
 """Discover supporting templates only for an authorized active case."""
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 
 from app.services.case_service import CaseService
@@ -20,7 +21,7 @@ class CaseSupportingTemplates:
         try:
             language = normalize_language(language_code if language_code is not None else (case.document_language or "en"))
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["query", "language_code"], "language_invalid") from exc
         entry = resolve_case_template(case.legal_category, case.case_type) if case.legal_category else None
         if entry is None:
             return {"items": [], "pagination": {"page": page, "page_size": page_size,

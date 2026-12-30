@@ -33,6 +33,10 @@ def api_responses(*codes: int, success=None, success_status: int = 200,
             "invalid_field": {"value": error_example(422, [
                 {"loc": ["body", "field"], "msg": "Field required", "type": "missing"}
             ])},
+            "nested_fields": {"value": error_example(422, [
+                {"loc": ["body", "allocations", 0, "amount"], "msg": "Enter a valid amount", "type": "decimal_parsing"},
+                {"loc": ["body", "payment_date"], "msg": "Enter a valid date", "type": "date_parsing"},
+            ])},
         }}
     if 500 in responses:
         responses[500]["content"]["text/plain"] = {

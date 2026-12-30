@@ -2,7 +2,8 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 
 class DocumentMetadata(BaseModel):
@@ -12,16 +13,28 @@ class DocumentMetadata(BaseModel):
     document_type: str | None = None
 
 
+def required_title(value: str | None):
+    if value is None or not value.strip():
+        raise PydanticCustomError("blank_required", "Document title is required")
+    return value
+
+
 class DocumentCreate(DocumentMetadata):
     create_case: bool = False
     client_id: uuid.UUID | None = None
     case_id: uuid.UUID | None = None
     title: str = Field(min_length=1, max_length=255)
+    _title_required = field_validator("title")(required_title)
     content: str = ""
 
 
 class DocumentUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value):
+        return required_title(value) if value is not None else None
+
     content: str | None = None
     formatting_mode: Literal["general", "legal"] | None = None
     jurisdiction: str | None = None

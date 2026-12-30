@@ -4,6 +4,7 @@ The caller must resolve the approved template and own the transaction.
 """
 from datetime import date
 
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 
 from app.schemas.legal_template_fields import TemplateFieldSchema
@@ -11,7 +12,7 @@ from app.services.client_service import ClientService
 from app.services.case_service import CaseService
 from app.services.legal_template_client_mapping import map_client_fields
 from app.services.legal_template_missing_fields import is_missing
-from app.services.legal_template_value_validation import normalize_value
+from app.services.legal_template_value_validation import parse_submitted_field
 
 
 class CaseCreationProfile:
@@ -40,7 +41,7 @@ class CaseCreationProfile:
             if key not in cls.ALLOWED or field is None or field.sensitive:
                 raise HTTPException(422, "Unsupported automatic profile update.")
             try:
-                value = normalize_value(field, raw)
+                value = parse_submitted_field(field, raw, creating_case=True)
                 if value is None or value == existing.get(key):
                     continue
                 if not is_missing(existing.get(key)):
@@ -52,7 +53,7 @@ class CaseCreationProfile:
                 if key == "client.occupation" and len(value) > 150:
                     raise ValueError("Occupation exceeds maximum length.")
             except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
+                raise FieldValidationError(["body", "template", "values", field.key], "template_invalid") from exc
             changes[cls.ALLOWED[key]] = value
         # Validate all proposed changes before mutating any fields.
         for attribute, value in changes.items():

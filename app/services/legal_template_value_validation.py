@@ -54,6 +54,26 @@ def _normalize_scalar(kind, options, value):
     raise ValueError("Unsupported field type")
 
 
+class InvalidRowValue(ValueError):
+    def __init__(self, index, key, message):
+        super().__init__(message)
+        self.index = index
+        self.key = key
+
+
+def parse_submitted_field(field, raw, *, creating_case=False):
+    """Use a declared schema key and bounded row index in the API location."""
+    from app.core.api_errors import FieldValidationError
+
+    prefix = ["body", "template", "values"] if creating_case else ["body", "values"]
+    try:
+        return normalize_value(field, raw)
+    except InvalidRowValue as exc:
+        raise FieldValidationError([*prefix, field.key, exc.index, exc.key], "template_invalid") from exc
+    except (ValueError, TypeError) as exc:
+        raise FieldValidationError([*prefix, field.key], "template_invalid") from exc
+
+
 def normalize_value(field, value):
     """Normalize a declared field; arrays are accepted only for multiselect fields."""
     if field.field_type == "repeater":
@@ -69,7 +89,7 @@ def normalize_value(field, value):
             return None
         item_fields = {item.key: item for item in field.item_fields}
         normalized_rows = []
-        for row in value:
+        for index, row in enumerate(value):
             if not isinstance(row, Mapping) or set(row) - set(item_fields):
                 raise ValueError("Repeater row contains undeclared fields")
             normalized_row = {}
@@ -77,9 +97,9 @@ def normalize_value(field, value):
                 try:
                     normalized = _normalize_scalar(item_field.field_type, item_field.options, row.get(key))
                 except (ValueError, TypeError) as exc:
-                    raise ValueError(f"Invalid repeater item {key}: {exc}") from exc
+                    raise InvalidRowValue(index, key, f"Invalid repeater item {key}: {exc}") from exc
                 if item_field.required and normalized is None:
-                    raise ValueError(f"Repeater item {key} is required")
+                    raise InvalidRowValue(index, key, f"Repeater item {key} is required")
                 normalized_row[key] = normalized
             normalized_rows.append(normalized_row)
         return normalized_rows

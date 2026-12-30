@@ -1,4 +1,5 @@
 """Read-only supporting document preparation; reused by document creation."""
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 
 from app.services.template_content_storage import TemplateContentStorage
@@ -10,7 +11,7 @@ from app.services.legal_case_template_catalog import resolve_case_template
 from app.services.legal_template_client_mapping import map_client_fields
 from app.services.legal_template_case_mapping import map_case_fields, load_case_details
 from app.services.legal_template_missing_fields import detect_missing_fields, is_missing
-from app.services.legal_template_value_validation import normalize_value, validate_values
+from app.services.legal_template_value_validation import normalize_value, parse_submitted_field, validate_values
 from app.services.legal_template_rendering import render_template
 
 
@@ -42,17 +43,17 @@ class CaseSupportingPreview:
                 field = fields.get(key)
                 if field is None:
                     raise ValueError("Undeclared or protected template field.")
+                value = parse_submitted_field(field, raw)
                 if not is_missing(values.get(key)):
-                    value = normalize_value(field, raw)
                     if value != normalize_value(field, values[key]):
-                        raise ValueError("Existing saved information cannot be overwritten through this preview.")
+                        raise FieldValidationError(["body", "values", field.key], "protected_field")
                     continue
                 if not key.startswith("details."):
-                    raise ValueError("Complete missing client or case information in its record.")
+                    raise FieldValidationError(["body", "values", field.key], "case_record_value")
                 values[key] = raw
             checked = validate_values(version.field_schema, values)
             rendered = render_template(TemplateContentStorage.resolve(db, template, version)["content_html"], version.field_schema, values)
             missing = detect_missing_fields(TemplateContentStorage.resolve(db, template, version)["content_html"], version.field_schema, checked["values"])
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["body", "values"], "template_values") from exc
         return {**rendered, **missing, "values": checked["values"], "field_schema": safe_schema}

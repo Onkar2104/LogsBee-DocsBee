@@ -1,6 +1,7 @@
 """Create an empty document in an authorized active case."""
 from uuid import uuid4
 
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 
 from app.models.document import Document
@@ -23,7 +24,7 @@ class CaseBlankDocument:
             try:
                 language = normalize_language(data.language_code if data.language_code is not None else (case.document_language or "en"))
             except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
+                raise FieldValidationError(["body", "language_code"], "language_invalid") from exc
             document = Document(id=uuid4(), account_id=account_id, client_id=client.id,
                 case_id=case.id, owner_user_id=actor_id, updated_by=actor_id,
                 title=data.title, content="", formatting_mode="general",

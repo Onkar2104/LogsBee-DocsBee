@@ -1,6 +1,7 @@
 """Template version operations. All writes share the caller's transaction."""
 from uuid import uuid4
 
+from app.core.api_errors import FieldValidationError
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
@@ -19,12 +20,12 @@ class LegalTemplateVersions:
         query = Repository.version_query(db, user, template_id,
                                          include_managed=include_managed)
         if not 1 <= page <= 100000 or not 1 <= page_size <= 100:
-            raise HTTPException(422, "Invalid pagination.")
+            raise FieldValidationError(["query", "page" if not 1 <= page <= 100000 else "page_size"], "pagination_invalid")
         if language_code is not None:
             try:
                 language = normalize_language(language_code)
             except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
+                raise FieldValidationError(["query", "language_code"], "language_invalid") from exc
             query = query.where(LegalTemplateVersion.language_code == language)
         latest_rows = db.execute(select(LegalTemplateVersion.language_code, func.max(LegalTemplateVersion.version_number)).where(
             LegalTemplateVersion.template_id == template_id,
@@ -54,7 +55,7 @@ class LegalTemplateVersions:
             language = normalize_language(data.language_code)
             validate_placeholders(data.content_html, schema)
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            raise FieldValidationError(["body", "language_code"], "language_invalid") from exc
         return language, schema
 
     @classmethod
@@ -88,7 +89,7 @@ class LegalTemplateVersions:
             raise HTTPException(409, "Use the template workspace to edit this draft.")
         language, schema = cls._validated(data)
         if language != version.language_code:
-            raise HTTPException(422, "Create a new version for a different language.")
+            raise FieldValidationError(["body", "language_code"], "version_language")
         TemplateContentStorage.reopen_for_write(db, template, version)
         version.content_html = data.content_html
         version.field_schema = schema

@@ -1,4 +1,5 @@
 from app.schemas.payment import InitialPaymentDetails
+from pydantic_core import PydanticCustomError
 import re
 import uuid
 from datetime import datetime
@@ -16,9 +17,9 @@ def normalize_phone(value: str) -> str:
     elif re.fullmatch(r"91[6-9][0-9]{9}", value):
         value = "+" + value
     if not re.fullmatch(r"\+[1-9][0-9]{7,14}", value):
-        raise ValueError("Enter a valid phone number with country code.")
+        raise PydanticCustomError("phone_invalid", "Enter a valid phone number with country code.")
     if value.startswith("+91") and not re.fullmatch(r"\+91[6-9][0-9]{9}", value):
-        raise ValueError("Enter a valid Indian mobile number.")
+        raise PydanticCustomError("phone_invalid", "Enter a valid Indian mobile number.")
     return value
 
 
@@ -29,14 +30,14 @@ class ClientFields(BaseModel):
     @classmethod
     def validate_name(cls, value):
         if value is None or not value.strip():
-            raise ValueError("Name is required.")
+            raise PydanticCustomError("blank_required", "Name is required.")
         return value.strip()
 
     @field_validator("phone_number", check_fields=False)
     @classmethod
     def validate_phone(cls, value):
         if value is None:
-            raise ValueError("Phone number is required.")
+            raise PydanticCustomError("blank_required", "Phone number is required.")
         return normalize_phone(value)
 
     @field_validator("email", check_fields=False)
@@ -44,8 +45,9 @@ class ClientFields(BaseModel):
     def validate_email(cls, value):
         if not value:
             return None
-        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
-            raise ValueError("Enter a valid email address.")
+        # A dot must separate nonempty atoms, also for optional PATCH values.
+        if not re.fullmatch(r"[^.\s@]+(?:\.[^.\s@]+)*@[^.\s@]+(?:\.[^.\s@]+)+", value):
+            raise PydanticCustomError("email_invalid", "Enter a valid email address.")
         return value
 
 
