@@ -522,4 +522,3 @@ def documented_error(status: int, description: str, *, detail=None):
         "headers": {"X-Request-ID": {"schema": {"type": "string", "format": "uuid"}}},
         "content": {"application/json": {"example": error_example(status, detail)}},
     }
-

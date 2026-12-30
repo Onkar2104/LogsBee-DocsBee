@@ -178,4 +178,3 @@ def archive(client_id: uuid.UUID, file_id: uuid.UUID, action: Literal["archive",
     item.is_archived = action == "archive"
     db.commit()
     return metadata(item)
-

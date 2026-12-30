@@ -226,4 +226,3 @@ class CaseCreationResponse(CaseResponse):
 class CaseListResponse(BaseModel):
     items: list[CaseResponse]
     pagination: ClientPagination
-

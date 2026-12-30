@@ -114,4 +114,3 @@ class ClientAssignmentResponse(BaseModel):
 class ClientAssignmentListResponse(BaseModel):
     items: list[ClientAssignmentResponse]
     pagination: ClientPagination
-

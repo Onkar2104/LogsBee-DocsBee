@@ -88,4 +88,3 @@ class InitialPaymentDetails(BaseModel):
         if self.fee is None and self.advance is None:
             field_issue(self, 'fee', 'payment_details_required', 'Enter legal fees or an initial payment.')
         return self
-

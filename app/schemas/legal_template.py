@@ -257,4 +257,3 @@ class TemplatePreviewResponse(BaseModel):
     missing_optional_count: int = 0
     required_fields_present: bool = False
     values: dict[str, InputValue] = Field(default_factory=dict)
-

@@ -104,4 +104,3 @@ class CaseService:
         ClientService.commit(db)
         db.refresh(case)
         return case
-

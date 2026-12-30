@@ -128,4 +128,3 @@ class LinkedDocumentResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     backup_status: str
-
